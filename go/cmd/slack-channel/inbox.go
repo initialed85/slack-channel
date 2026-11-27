@@ -11,7 +11,7 @@ import (
 
 const inboxExpiry = 6 * time.Hour
 
-// pumpInbox delivers queued requests to their target session as soon as it's running, acking in Slack only once a
+// pumpInbox delivers queued requests to their target (via b.runtime) as soon as it can take them, acking in Slack only once a
 // session has actually received the request.
 func (b *bridge) pumpInbox(dir string) {
 	warned := map[string]bool{}
@@ -37,20 +37,17 @@ func (b *bridge) pumpInbox(dir string) {
 				continue
 			}
 
-			sess, ok := findSession(meta["target"])
-			if !ok {
-				if !warned[name] && b.client() != nil {
+			if ok, why := b.runtime.ready(meta["target"]); !ok {
+				if why != "" && !warned[name] && b.client() != nil {
 					warned[name] = true
-					msg := fmt.Sprintf("no session called `%s` is running; I'll hand this over when one is (live: %s)",
-						meta["target"], strings.Join(sessionNames(), ", "))
-					if err := b.say(meta["channel"], threadOf(meta), msg); err != nil {
+					if err := b.say(meta["channel"], threadOf(meta), why); err != nil {
 						logf("warn post: %v", err)
 					}
 				}
 				continue
 			}
 
-			body += replyHowTo(self, b.ownerName, meta)
+			body += b.runtime.howTo(self, b.ownerName, meta)
 			from := "slack:" + b.ownerName
 			switch meta["peer_kind"] {
 			case "claude":
@@ -62,11 +59,11 @@ func (b *bridge) pumpInbox(dir string) {
 					from = "slack-peer:" + meta["peer_name"]
 				}
 			}
-			if err := sendToSession(sess, from, body); err != nil {
-				logf("deliver %s to %s: %v", name, sess.Name, err)
+			if err := b.runtime.send(meta["target"], from, body, meta); err != nil {
+				logf("deliver %s to %s: %v", name, meta["target"], err)
 				continue
 			}
-			logf("delivered %s to session %s (pid %d)", name, sess.Name, sess.PID)
+			logf("delivered %s to %s", name, meta["target"])
 			b.noteRequester(meta)
 			// ack tagged requests and untagged thread follow-ups (so you can see Claude has them); not reactions (an
 			// ack there is a reaction on Claude's own message, which would come straight back as another delivery)

@@ -42,6 +42,8 @@ type bridge struct {
 
 	// deliver hands a gathered request to whatever is consuming them (the MCP channel, or the inbox dir)
 	deliver func(content string, meta map[string]string)
+	// runtime is the agent the daemon's inbox pump hands requests to (SLACK_RUNTIME; see runtime.go)
+	runtime runtime
 	// ackOnTrigger posts the ack as soon as you tag; inbox mode instead acks when a session picks it up
 	ackOnTrigger bool
 

@@ -1,5 +1,9 @@
 # slack-channel
 
+> **This is the `codex-wsl` side branch**, for people running **OpenAI Codex CLI on Windows via WSL**. It is not
+> merged to `main` and isn't meant to be. Install from this branch (see [Windows (WSL) + Codex](#windows-wsl--codex));
+> everything else below works as on `main`.
+
 A little bridge between **your own Slack** and a **Claude Code** session on your machine.
 
 You write a Slack message containing `@claude` — in a DM to yourself, a channel, a group DM, wherever —
@@ -82,7 +86,8 @@ every option is documented there. The ones you're most likely to touch:
 | Variable | Default | What it does |
 |---|---|---|
 | `SLACK_WORKSPACE` | auto-detected | Your workspace subdomain (the `X` in `X.slack.com`). Auto-detected from the Slack desktop app if you're in exactly one workspace. |
-| `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session a plain `@claude` routes to. |
+| `SLACK_RUNTIME` | `claude-code` | Which agent does the work: `claude-code` or `codex`. See [Runtimes](#runtimes-claude-code-or-codex). |
+| `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session (or, with `codex`, the Codex thread) a plain `@claude` routes to. |
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
 | `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
 | `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (required on Linux). |
@@ -157,6 +162,100 @@ The browser-cookie auto-read and decryption is implemented for **macOS** (Chromi
 encryption + the `security` keychain tool). On **Linux**, that path doesn't apply, so set
 `SLACK_D_COOKIE` in your `.env` to your Slack `d` (xoxd-…) cookie; the rest (xoxc scrape, delivery,
 systemd service) works the same.
+
+## Runtimes: Claude Code or Codex
+
+`SLACK_RUNTIME` picks the agent the daemon hands requests to:
+
+- **`claude-code`** (default): delivery into a running interactive Claude Code session, as described above.
+  Claude replies with `slack-channel say`.
+- **`codex`**: the daemon starts **one long-running `codex app-server`** and owns it, talking Codex's JSON-RPC
+  protocol over the child's stdin/stdout. Each target (`@claude`, `@claude:<name>`) gets its own Codex thread,
+  remembered in `codex-threads.json` in the state dir, so context carries from one request to the next and
+  across restarts. Each request becomes a new turn; when the turn finishes, the daemon posts Codex's final message
+  into the Slack thread (marked as Claude, like any reply from the bridge) and reacts 👍. If Codex answers
+  exactly `NO_REPLY` (e.g. an untagged follow-up that wasn't for it), nothing is posted. If the process dies, the
+  next request starts a fresh one and resumes the thread. One turn runs at a time per thread; later requests wait.
+
+Why the app-server and not the alternatives: `codex exec` per request pays Codex's startup (config, MCP servers,
+auth) every time and has to find the right session to resume by itself; pasting into an interactive Codex in tmux
+depends on screen-scraping a TUI and can't tell when a turn has finished. The app-server is the interface Codex's own
+IDE integrations use: it says exactly when a turn ends and what the answer was. And because the daemon posts the
+answer itself, Codex needs neither network access nor your Slack cookie, so its default `workspace-write` sandbox
+is fine. (Codex can still run `slack-channel read` to see more of a thread if you give its sandbox network access.)
+
+The app-server is marked experimental by OpenAI and its protocol may move; this was built against codex-cli 0.172.
+To check your installed Codex still speaks it: `cd go && SLACK_CODEX_LIVE=1 go test -run CodexLive ./...` (two
+short turns, costs a few tokens).
+
+## Windows (WSL) + Codex
+
+Step by step, for running the bridge with Codex inside Ubuntu on Windows. Everything below is typed in the
+**Ubuntu** terminal unless it says PowerShell. (Written on a Mac; WSL itself is untested so far — tell us what
+breaks.)
+
+1. **Ubuntu in WSL.** In PowerShell: `wsl --install -d Ubuntu`, reboot if asked, open "Ubuntu" from the Start
+   menu and create your Linux user.
+2. **Turn on systemd** (so the bridge can run in the background). In Ubuntu:
+
+   ```sh
+   sudo tee /etc/wsl.conf >/dev/null <<'EOF'
+   [boot]
+   systemd=true
+   EOF
+   ```
+
+   Then in PowerShell `wsl --shutdown`, and reopen Ubuntu. Check: `systemctl --user status` prints a tree, not an
+   error. (If `/etc/wsl.conf` already has other settings, add the two lines with `sudo nano /etc/wsl.conf` instead.)
+3. **Tools.** `sudo apt update && sudo apt install -y git curl build-essential`, then Go:
+   `sudo snap install go --classic` (any Go from 1.21 up fetches the right version by itself).
+4. **Codex, signed in.** If you haven't already: install Node (`sudo apt install -y nodejs npm`, or nvm), then
+   `npm install -g @openai/codex`, run `codex` once and sign in, then quit it. Make sure `codex --version` works in
+   a fresh terminal.
+5. **Install the bridge from this branch:**
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/initialed85/slack-channel/codex-wsl/install.sh | SLACK_CHANNEL_REF=codex-wsl bash
+   ```
+
+   It clones into `~/.local/share/slack-channel`, builds, creates `~/.local/share/slack-channel/.env` (readable
+   only by you) and starts a `systemd --user` service. It will complain it can't sign in to Slack yet; that's next.
+6. **Your Slack cookie.** The bridge signs in as you with your browser's Slack `d` cookie. On Windows it can't read
+   it by itself, so copy it once by hand:
+   - In Chrome or Edge on Windows, open your workspace at `https://<workspace>.slack.com` (signed in).
+   - Press F12 → **Application** tab → **Cookies** → `https://app.slack.com` (or any `slack.com` entry) → the row
+     named **`d`**. Copy its **Value** (it starts `xoxd-` and contains things like `%2F`; leave "Show URL-decoded"
+     unticked).
+   - Back in Ubuntu: `nano ~/.local/share/slack-channel/.env`, and set (uncomment) these lines:
+
+     ```
+     SLACK_WORKSPACE=<workspace>        # the X in X.slack.com
+     SLACK_D_COOKIE=xoxd-...            # paste the value here
+     SLACK_RUNTIME=codex
+     SLACK_CODEX_CWD=/home/<you>/code   # the folder Codex should work in
+     ```
+
+     Save with Ctrl+O, Enter, Ctrl+X. Paste it in the editor like this, not on a command line, so it doesn't end up
+     in your shell history. The cookie lasts about a year (until you sign out of Slack in that browser); when the
+     bridge's log says the cookie is stale, repeat this step.
+   - Check the file is private: `ls -l ~/.local/share/slack-channel/.env` should start `-rw-------`
+     (if not: `chmod 600 ~/.local/share/slack-channel/.env`).
+7. **Restart and watch:** `systemctl --user restart slack-channel`, then `journalctl --user -u slack-channel -f`.
+   In Slack, DM yourself `@claude hello`. You should see 👀 on your message, then a reply in the thread and a 👍.
+   If the log says it can't find `codex`, set `SLACK_CODEX_BIN` in `.env` to the output of `which codex`.
+
+Things to know on WSL:
+
+- **Ubuntu has to be running.** Windows stops WSL a little while after you close the last Ubuntu window, and the
+  bridge stops with it. Keep an Ubuntu window open (minimised is fine) while you want it to answer. Requests sent
+  while it's off are picked up within a minute of it starting again, if it was off for less than about two hours.
+- **What Codex can touch** is set by `SLACK_CODEX_SANDBOX` (default `workspace-write`: it can edit files under
+  `SLACK_CODEX_CWD`, no network). Nobody is at a terminal to approve anything, so Codex never asks; it just works
+  inside that sandbox. Loosen it only if you understand that a Slack message would then be enough to run anything
+  on your machine.
+- **Security still applies:** everything it posts is posted **as you** (marked as Claude), and anyone who gets your
+  `d` cookie can use Slack as you. Read [Security](#security).
+- To stop it: `systemctl --user disable --now slack-channel`.
 
 ## Uninstall
 

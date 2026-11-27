@@ -187,6 +187,12 @@ func main() {
 			logf("another listener already holds the lock; exiting")
 			os.Exit(0)
 		}
+		rt, err := newRuntime(env("SLACK_RUNTIME", "claude-code"), b, stateDir)
+		if err != nil {
+			logf("%v", err)
+			os.Exit(1)
+		}
+		b.runtime = rt
 		b.deliver = func(content string, meta map[string]string) { writeInbox(inboxDir, content, meta) }
 		go b.pumpInbox(inboxDir)
 		b.run()

@@ -1,5 +1,5 @@
 [Unit]
-Description=slack-channel bridge (Slack <-> Claude Code)
+Description=slack-channel bridge (Slack <-> Claude Code / Codex)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=__BIN__ daemon
 Environment=SLACK_CHANNEL_ENV_FILE=__ENV_FILE__
+Environment="PATH=__PATH__"
 Restart=always
 RestartSec=30
 

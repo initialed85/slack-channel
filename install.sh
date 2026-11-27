@@ -57,6 +57,7 @@ BIN="$DEST/go/bin/slack-channel"
 ENV_FILE="$DEST/.env"
 if [ ! -f "$ENV_FILE" ]; then
   cp "$DEST/.env.example" "$ENV_FILE"
+  chmod 600 "$ENV_FILE" # it may hold your Slack cookie
   say "Created $ENV_FILE from the example — edit it (at least SLACK_WORKSPACE if it isn't auto-detected)."
 else
   say "Keeping your existing $ENV_FILE"
@@ -84,7 +85,11 @@ install_systemd() {
   local dir="$HOME/.config/systemd/user" unit
   unit="$dir/$LABEL.service"
   mkdir -p "$dir"
-  sed -e "s#__BIN__#$BIN#g" -e "s#__ENV_FILE__#$ENV_FILE#g" \
+  # systemd --user starts with a bare PATH, so give the unit yours (minus WSL's /mnt/c Windows entries) so it can
+  # find claude / codex / node wherever they're installed
+  local unit_path
+  unit_path="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '^/mnt/' -e '#' | paste -sd: -)"
+  sed -e "s#__BIN__#$BIN#g" -e "s#__ENV_FILE__#$ENV_FILE#g" -e "s#__PATH__#$unit_path#g" \
     "$DEST/packaging/systemd/slack-channel.service.template" > "$unit"
   systemctl --user daemon-reload
   systemctl --user enable --now "$LABEL.service"
@@ -98,7 +103,9 @@ if [ "$NO_SERVICE" = 1 ]; then
 else
   case "$OS" in
     Darwin) install_launchd ;;
-    Linux)  if command -v systemctl >/dev/null 2>&1; then install_systemd; else warn "no systemd found; run it yourself: $BIN daemon"; fi ;;
+    Linux)  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then install_systemd
+          elif grep -qi microsoft /proc/version 2>/dev/null; then warn "WSL without systemd: add [boot] systemd=true to /etc/wsl.conf, run 'wsl --shutdown' from Windows, reopen Ubuntu and re-run this installer (or run it yourself: $BIN daemon)"
+          else warn "no systemd --user found; run it yourself: $BIN daemon"; fi ;;
     *)      warn "unknown OS '$OS'; run it yourself: $BIN daemon" ;;
   esac
 fi
@@ -110,6 +117,7 @@ $(say "Done.")
   2. (After editing) restart: $([ "$OS" = Darwin ] && echo "launchctl kickstart -k gui/\$(id -u)/$LABEL" || echo "systemctl --user restart $LABEL")
   3. Start a Claude session that receives your @claude messages, named "$([ -n "${SLACK_DEFAULT_SESSION:-}" ] && echo "$SLACK_DEFAULT_SESSION" || echo slack)":
         claude    # then in Claude Code, ensure the session name matches SLACK_DEFAULT_SESSION
+     (With SLACK_RUNTIME=codex there is nothing to start: the bridge runs Codex itself.)
   4. In Slack, message yourself "@claude hello" and watch $STATE_DIR/slack-channel.log
 
 See the README for how session naming and the daemon vs MCP modes work.
