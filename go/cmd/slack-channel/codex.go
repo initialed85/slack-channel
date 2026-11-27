@@ -74,6 +74,10 @@ func newCodexRuntime(b *bridge, stateDir string) *codexRuntime {
 		if b.client() == nil {
 			return
 		}
+		if b.mentionRequesters {
+			// the daemon has the request's meta to hand, so no lookup: tag whoever asked (never you)
+			text = withMention(stripReplyPrefix(text), meta["requester"], b.selfID)
+		}
 		if err := b.say(meta["channel"], threadOf(meta), text); err != nil {
 			logf("codex reply: %v", err)
 		}
