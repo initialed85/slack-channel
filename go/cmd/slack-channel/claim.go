@@ -48,11 +48,14 @@ func (b *bridge) claim(channel, ts string, settle time.Duration) error {
 	}
 	time.Sleep(settle)
 	who, err := current()
-	if err != nil {
-		return err
-	}
-	if who != b.selfID {
-		_ = api.RemoveReaction(claimReaction, ref)
+	if err != nil || who != b.selfID {
+		// whatever went wrong, don't leave a hand up that blocks everyone else
+		if rerr := api.RemoveReaction(claimReaction, ref); rerr != nil {
+			logf("claim: couldn't take back %s on %s/%s, remove it by hand: %v", claimReaction, channel, ts, rerr)
+		}
+		if err != nil {
+			return err
+		}
 		return fmt.Errorf("lost the claim to %s", b.userName(who))
 	}
 	fmt.Println("claimed")

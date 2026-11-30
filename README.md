@@ -126,7 +126,8 @@ slack-channel daemon                         # run the listener in the foregroun
 job. It reacts with :raising_hand:, waits `SLACK_CLAIM_SETTLE` (15s) for anyone racing it, and keeps the claim only if
 it's first in Slack's list of reactors (everyone reads the same list, so they all agree who won); a loser takes its
 reaction back. If the message already has someone else's :raising_hand:, it backs off without reacting. Claims are
-per Slack account, so two sessions of yours can't tell each other apart this way.
+per Slack account, so two sessions of yours can't tell each other apart this way. It's a courtesy protocol, not a
+lock: a Claude that dies after claiming leaves its hand up, so take a stale :raising_hand: down by hand.
 
 `<channel>` can also be a user id (`U…`): it means your DM with that person. Set `SLACK_CHANNEL_SHOW_TS=1`
 to have `read`/`history` print each message's `ts`, ready for `edit`/`delete`.
