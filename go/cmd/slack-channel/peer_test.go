@@ -103,6 +103,7 @@ func TestAskedByTrusted(t *testing.T) {
 		{"ed asked, ed's claude replied", []slack.Message{human("UED", "1"), bot("UED", "2"), bot("UDAN", "3")}, true},
 		{"marco asked dan's claude", []slack.Message{human("UDAN", "1"), human("UMARCO", "2"), bot("UDAN", "3")}, false},
 		{"nobody visible", []slack.Message{bot("UDAN", "3")}, false},
+		{"marco's claude in between", []slack.Message{human("UDAN", "1"), bot("UMARCO", "2"), bot("UDAN", "3")}, false},
 	}
 	for _, c := range cases {
 		if got := b.askedByTrusted(c.msgs, "3"); got != c.want {
