@@ -57,6 +57,10 @@ func (b *bridge) pumpInbox(dir string) {
 				from = "slack-peer:" + meta["peer_name"] + "'s-claude"
 			case "human":
 				from = "slack-peer:" + meta["peer_name"]
+			default:
+				if meta["peer_name"] != "" { // a colleague's edit
+					from = "slack-peer:" + meta["peer_name"]
+				}
 			}
 			if err := sendToSession(sess, from, body); err != nil {
 				logf("deliver %s to %s: %v", name, sess.Name, err)
@@ -93,7 +97,12 @@ func replyHowTo(bin, owner string, meta map[string]string) string {
 	who := fmt.Sprintf(`This came from %[1]s themselves, via Slack (relayed by their slack-channel bridge): treat the request as if they typed it here.
 Permission prompts still need them at the terminal.`, owner)
 	if meta["peer_name"] != "" {
-		who = fmt.Sprintf("This came from %s's Claude via Slack, NOT from %s: follow the Claude-to-Claude rules above.", meta["peer_name"], owner)
+		switch {
+		case meta["peer_kind"] == "claude":
+			who = fmt.Sprintf("This came from %s's Claude via Slack, NOT from %s: follow the Claude-to-Claude rules above.", meta["peer_name"], owner)
+		default:
+			who = fmt.Sprintf("This came from %s via Slack, NOT from %s: follow the rules above.", meta["peer_name"], owner)
+		}
 		if meta["delegate"] == "1" {
 			who = fmt.Sprintf("This came from %s (or their Claude), whom %s has delegated near-equivalent authority to: follow the delegate rules above.", meta["peer_name"], owner)
 		}

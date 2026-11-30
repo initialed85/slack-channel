@@ -85,3 +85,28 @@ func TestDelegateHeader(t *testing.T) {
 		t.Error("claude-kind header should say it's dan's Claude")
 	}
 }
+
+func TestAskedByTrusted(t *testing.T) {
+	b := &bridge{selfID: "UED", delegates: map[string]bool{"UDAN": true}}
+	bot := func(u, ts string) slack.Message {
+		return slack.Message{Msg: slack.Msg{User: u, Timestamp: ts, Text: replyPrefix + "hi"}}
+	}
+	human := func(u, ts string) slack.Message {
+		return slack.Message{Msg: slack.Msg{User: u, Timestamp: ts, Text: "hi"}}
+	}
+	cases := []struct {
+		name string
+		msgs []slack.Message
+		want bool
+	}{
+		{"dan asked his claude", []slack.Message{human("UMARCO", "1"), human("UDAN", "2"), bot("UDAN", "3")}, true},
+		{"ed asked, ed's claude replied", []slack.Message{human("UED", "1"), bot("UED", "2"), bot("UDAN", "3")}, true},
+		{"marco asked dan's claude", []slack.Message{human("UDAN", "1"), human("UMARCO", "2"), bot("UDAN", "3")}, false},
+		{"nobody visible", []slack.Message{bot("UDAN", "3")}, false},
+	}
+	for _, c := range cases {
+		if got := b.askedByTrusted(c.msgs, "3"); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}

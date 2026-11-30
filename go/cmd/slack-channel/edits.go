@@ -100,8 +100,7 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 
 func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, target string) {
 	link, _ := b.client().GetPermalink(&slack.PermalinkParameters{Channel: channel, Ts: ts})
-	b.deliver(editContent(b.ownerName, b.userName(user), user == b.selfID, b.channelName(channel), link,
-		b.resolveMentions(oldText), b.resolveMentions(newText)), map[string]string{
+	meta := map[string]string{
 		"channel":      channel,
 		"channel_name": b.channelName(channel),
 		"ts":           ts,
@@ -109,7 +108,13 @@ func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, tar
 		"target":       target,
 		"kind":         "edit",
 		"requester":    user,
-	})
+	}
+	if user != b.selfID {
+		// so the footer matches the caveat: a colleague's edit, not the owner's
+		meta["peer_name"], meta["peer_id"] = b.userName(user), user
+	}
+	b.deliver(editContent(b.ownerName, b.userName(user), user == b.selfID, b.channelName(channel), link,
+		b.resolveMentions(oldText), b.resolveMentions(newText)), meta)
 	logf("delivered edit of %s/%s", channel, ts)
 }
 
