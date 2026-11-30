@@ -236,10 +236,10 @@ func detectWorkspace() string {
 }
 
 func runCLI(b *bridge, cmd string, args []string) error {
-	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0}
+	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0, "claim": 2}
 	n, ok := need[cmd]
 	if !ok {
-		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, or none for MCP)", cmd)
+		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, claim, or none for MCP)", cmd)
 	}
 	if len(args) < n {
 		return fmt.Errorf("%s needs %d args", cmd, n)
@@ -314,6 +314,9 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		return b.edit(ch, ts, strings.TrimSpace(string(text)))
 	case "delete":
 		return b.unsay(ch, ts)
+	case "claim":
+		// exits non-zero unless this account now holds the claim: leave the work alone then
+		return b.claim(ch, ts, envDuration("SLACK_CLAIM_SETTLE", 15*time.Second))
 	case "react":
 		return b.client().AddReaction(strings.Trim(args[2], ":"), slack.NewRefToMessage(ch, ts))
 	case "upload":
