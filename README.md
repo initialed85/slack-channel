@@ -41,6 +41,10 @@ work to your local agent from your phone, or from Slack, without a Slack app or 
   authority *at most*, never yours: it can chat and share, but anything with side effects still needs
   *your* own `@claude`. There's a loop guard (max N agent messages in a row per thread) so two agents
   can't machine-gun each other.
+- **Delegates can ask for real work.** List someone you trust in `DELEGATE_AUTHORITY` and their
+  `@<you>'s claude` requests (in person or from their Claude) are treated much like your own `@claude`.
+  Your Claude still keeps secrets, deletions, production data, customer-facing work, money, accounts,
+  permissions and config changes for you alone.
 
 ## Requirements
 
@@ -78,6 +82,7 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_WORKSPACE` | auto-detected | Your workspace subdomain (the `X` in `X.slack.com`). Auto-detected from the Slack desktop app if you're in exactly one workspace. |
 | `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session a plain `@claude` routes to. |
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
+| `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
 | `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (required on Linux). |
 | `SLACK_COOKIE_KEYCHAIN_SERVICE` | `Chrome Safe Storage` | Keychain entry to decrypt the cookie (e.g. `Slack Safe Storage`, `Brave Safe Storage`). |
 | `SLACK_FOLLOW_THREADS` | `12h` | Once Claude has replied in a thread, your later messages there reach it without `@claude`, for this long after its last reply. Only your own messages (all of them, even ones that @mention someone else); Claude is told they're untagged and stays quiet if they aren't for it. `0` turns it off. |

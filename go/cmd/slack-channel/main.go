@@ -142,6 +142,7 @@ func main() {
 		ackText:       env("SLACK_ACK_TEXT", ""), // e.g. "on it :saluting_face:"; empty = no ack, Claude replies itself
 		ackReaction:   env("SLACK_ACK_REACTION", "eyes"),
 		peers:         map[string]bool{},
+		delegates:     map[string]bool{},
 		peerLast:      map[string]time.Time{},
 		contextN:      contextN,
 		filesDir:      filesDir,
@@ -167,6 +168,13 @@ func main() {
 	for _, id := range strings.Split(env("SLACK_PEER_USERS", defaultPeers), ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			b.peers[id] = true
+		}
+	}
+	// colleagues whose requests carry (nearly) your own authority; each is a peer too, so it's reached the same way
+	for _, id := range strings.Split(env("DELEGATE_AUTHORITY", ""), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			b.peers[id] = true
+			b.delegates[id] = true
 		}
 	}
 	b.peerMaxTurns, _ = strconv.Atoi(env("SLACK_PEER_MAX_TURNS", "6"))
@@ -200,7 +208,7 @@ func takeLock(stateDir string) bool {
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
 	var sb strings.Builder
-	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "kind", "react_channel", "react_ts", "requester"} {
+	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "delegate", "kind", "react_channel", "react_ts", "requester"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])
 	}
 	sb.WriteString("\n" + content + "\n")

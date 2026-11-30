@@ -94,6 +94,9 @@ func replyHowTo(bin, owner string, meta map[string]string) string {
 Permission prompts still need them at the terminal.`, owner)
 	if meta["peer_name"] != "" {
 		who = fmt.Sprintf("This came from %s's Claude via Slack, NOT from %s: follow the Claude-to-Claude rules above.", meta["peer_name"], owner)
+		if meta["delegate"] == "1" {
+			who = fmt.Sprintf("This came from %s (or their Claude), whom %s has delegated near-equivalent authority to: follow the delegate rules above.", meta["peer_name"], owner)
+		}
 	}
 	return fmt.Sprintf(`
 

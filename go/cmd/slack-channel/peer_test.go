@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/slack-go/slack"
@@ -68,5 +69,19 @@ func TestOwnClaudeRepliesNeverTrigger(t *testing.T) {
 	defused := b.trigger.ReplaceAllStringFunc("ask @claude later", func(m string) string { return m[:len(m)-len("@claude")] + "@​claude" })
 	if b.trigger.MatchString(defused) {
 		t.Errorf("defused text still triggers: %q", defused)
+	}
+}
+
+func TestDelegateHeader(t *testing.T) {
+	for _, kind := range []string{"human", "claude"} {
+		h := delegateHeader("dan", "#chat", "Ed", "please do X", "U2", kind)
+		for _, want := range []string{"near-equivalent authority to dan", "please do X", "Ed's own go-ahead", "<@U2>'s claude"} {
+			if !strings.Contains(h, want) {
+				t.Errorf("%s header missing %q:\n%s", kind, want, h)
+			}
+		}
+	}
+	if !strings.Contains(delegateHeader("dan", "#c", "Ed", "x", "U2", "claude"), "dan's Claude") {
+		t.Error("claude-kind header should say it's dan's Claude")
 	}
 }
