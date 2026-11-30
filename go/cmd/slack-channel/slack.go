@@ -132,7 +132,21 @@ func (b *bridge) run() {
 	}
 }
 
-// listen returns when the connection's auth is no good any more.
+const (
+	rtmStallAfter = 5 * time.Minute
+	rtmStallCheck = 30 * time.Second
+)
+
+// rtmAlive says whether an event shows the socket is up: anything but slack-go's own reports of trying to connect.
+func rtmAlive(ev slack.RTMEvent) bool {
+	switch ev.Data.(type) {
+	case *slack.ConnectingEvent, *slack.ConnectionErrorEvent, *slack.DisconnectedEvent:
+		return false
+	}
+	return true
+}
+
+// listen returns when the connection's auth is no good any more, or it has heard nothing for rtmStallAfter.
 func (b *bridge) listen() {
 	b.mu.RLock()
 	api, d := b.api, b.d
@@ -146,9 +160,37 @@ func (b *bridge) listen() {
 
 	rtm := api.NewRTM(slack.RTMOptionDialer(&dialer))
 	go rtm.ManageConnection()
-	defer rtm.Disconnect()
+	defer func() {
+		// Disconnect blocks until ManageConnection reads its kill channel, which it never does while it's stuck
+		// dialling; and once nobody reads IncomingEvents, its goroutines block sending to it. So neither is waited on.
+		go rtm.Disconnect()
+		go func() {
+			for range rtm.IncomingEvents {
+			}
+		}()
+	}()
 
-	for ev := range rtm.IncomingEvents {
+	// slack-go reconnects by itself, but it can go quiet without saying so: after a DNS outage one bridge stopped
+	// retrying and heard nothing for 13 hours. A live socket sends at least a latency report every ping interval,
+	// so a long silence means the connection is gone: log in again from scratch.
+	lastAlive := time.Now()
+	watchdog := time.NewTicker(rtmStallCheck)
+	defer watchdog.Stop()
+
+	for {
+		var ev slack.RTMEvent
+		select {
+		case ev = <-rtm.IncomingEvents:
+		case <-watchdog.C:
+			if quiet := time.Since(lastAlive); quiet > rtmStallAfter {
+				logf("rtm: nothing from slack for %s, logging in again", quiet.Round(time.Second))
+				return
+			}
+			continue
+		}
+		if rtmAlive(ev) {
+			lastAlive = time.Now()
+		}
 		switch e := ev.Data.(type) {
 		case *slack.HelloEvent:
 			logf("rtm connected; listening for %q", b.trigger)
