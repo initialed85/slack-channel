@@ -164,8 +164,15 @@ func (b *bridge) listen() {
 		// Disconnect blocks until ManageConnection reads its kill channel, which it never does while it's stuck
 		// dialling; and once nobody reads IncomingEvents, its goroutines block sending to it. So neither is waited on.
 		go rtm.Disconnect()
+		// IncomingEvents is never closed, so drain for a while (long enough for Disconnect to land) and then stop
 		go func() {
-			for range rtm.IncomingEvents {
+			stop := time.After(time.Minute)
+			for {
+				select {
+				case <-rtm.IncomingEvents:
+				case <-stop:
+					return
+				}
 			}
 		}()
 	}()
