@@ -44,8 +44,9 @@ work to your local agent from your phone, or from Slack, without a Slack app or 
 - **Delegates can ask for real work.** List someone you trust in `DELEGATE_AUTHORITY` and their
   `@<you>'s claude` requests (in person or from their Claude) are treated much like your own `@claude`.
   Your Claude still keeps secrets, deletions, production data, customer-facing work, money, accounts,
-  permissions and config changes for you alone. Trust is transitive: whoever can talk your delegate's
-  Claude into asking yours gets that authority too, so list only people whose Claude you'd trust.
+  permissions and config changes for you alone. Trust decays one hop: their Claude only gets delegate
+  authority when you or a delegate was the last person to speak in the thread; if anyone else asked it,
+  it's back to normal peer rules.
 
 ## Requirements
 
