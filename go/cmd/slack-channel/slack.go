@@ -173,7 +173,9 @@ func (b *bridge) listen() {
 	// slack-go reconnects by itself, but it can go quiet without saying so: after a DNS outage one bridge stopped
 	// retrying and heard nothing for 13 hours. A live socket sends at least a latency report every ping interval,
 	// so a long silence means the connection is gone: log in again from scratch.
-	lastAlive := time.Now()
+	// Round(0) drops the monotonic reading, so the comparison uses the wall clock: macOS's monotonic clock stops
+	// while the machine sleeps, and a laptop waking up is exactly when the socket is most likely dead.
+	lastAlive := time.Now().Round(0)
 	watchdog := time.NewTicker(rtmStallCheck)
 	defer watchdog.Stop()
 
@@ -182,14 +184,14 @@ func (b *bridge) listen() {
 		select {
 		case ev = <-rtm.IncomingEvents:
 		case <-watchdog.C:
-			if quiet := time.Since(lastAlive); quiet > rtmStallAfter {
+			if quiet := time.Now().Round(0).Sub(lastAlive); quiet > rtmStallAfter {
 				logf("rtm: nothing from slack for %s, logging in again", quiet.Round(time.Second))
 				return
 			}
 			continue
 		}
 		if rtmAlive(ev) {
-			lastAlive = time.Now()
+			lastAlive = time.Now().Round(0)
 		}
 		switch e := ev.Data.(type) {
 		case *slack.HelloEvent:
