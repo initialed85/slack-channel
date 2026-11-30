@@ -266,9 +266,9 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 func (b *bridge) dispatch(channel, ts, threadTS, request, target string, followUp bool) {
 	api := b.client()
 
-	// ack first, so you know it landed even if gathering context is slow; not for an untagged follow-up, which
-	// may not have been meant for Claude at all
-	if b.ackOnTrigger && !followUp {
+	// ack first, so you know it landed even if gathering context is slow. Untagged follow-ups in a thread Claude is
+	// in get one too: they're delivered, so you can see Claude has them (even if they weren't meant for it)
+	if b.ackOnTrigger {
 		if err := b.ack(channel, ts, threadTS); err != nil {
 			logf("ack failed: %v", err)
 		}

@@ -68,9 +68,9 @@ func (b *bridge) pumpInbox(dir string) {
 			}
 			logf("delivered %s to session %s (pid %d)", name, sess.Name, sess.PID)
 			b.noteRequester(meta)
-			// no ack for an untagged follow-up (it may not have been for Claude) or for reactions (an ack there is a
-			// reaction on Claude's own message, which would come straight back as another delivery)
-			if b.client() != nil && meta["kind"] == "" {
+			// ack tagged requests and untagged thread follow-ups (so you can see Claude has them); not reactions (an
+			// ack there is a reaction on Claude's own message, which would come straight back as another delivery)
+			if b.client() != nil && (meta["kind"] == "" || meta["kind"] == "followup") {
 				if err := b.ack(meta["channel"], meta["ts"], meta["thread_ts"]); err != nil {
 					logf("ack: %v", err)
 				}
