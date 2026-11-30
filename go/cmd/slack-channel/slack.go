@@ -191,6 +191,9 @@ func (b *bridge) listen() {
 		select {
 		case ev = <-rtm.IncomingEvents:
 		case <-watchdog.C:
+			if len(rtm.IncomingEvents) > 0 {
+				continue // events are waiting: handle them rather than dropping them on the way out
+			}
 			if quiet := time.Now().Round(0).Sub(lastAlive); quiet > rtmStallAfter {
 				logf("rtm: nothing from slack for %s, logging in again", quiet.Round(time.Second))
 				return
