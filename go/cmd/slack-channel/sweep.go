@@ -93,7 +93,7 @@ func (b *bridge) sweepQueries() []string {
 	// Claude and the seen log dedups the rest. Before this, only messages containing "claude" could be
 	// backfilled, so an untagged follow-up lost to an RTM gap was gone for good (Ed, 2026-11-27).
 	q := []string{"from:<@" + b.selfID + ">"}
-	if len(b.peers) > 0 {
+	if len(b.peers) > 0 || len(b.channelPeers) > 0 {
 		q = append(q, "claude <@"+b.selfID+">")
 	}
 	return q

@@ -31,9 +31,10 @@ type bridge struct {
 	ownerName     string // your display name, from Slack
 
 	// Claude-to-Claude: colleagues' Claudes post as them, prefixed with replyPrefix, addressing "<@you>'s claude".
-	peers        map[string]bool // Slack user IDs whose (Claude's) messages may reach you
-	delegates    map[string]bool // peers with near-equivalent authority to yours (DELEGATE_AUTHORITY)
-	peerMaxTurns int             // max consecutive Claude messages in a thread before we stop answering peers
+	peers        map[string]bool            // Slack user IDs whose (Claude's) messages may reach you
+	channelPeers map[string]map[string]bool // channel ID -> extra peers allowed only in that channel
+	delegates    map[string]bool            // peers with near-equivalent authority to yours (DELEGATE_AUTHORITY)
+	peerMaxTurns int                        // max consecutive Claude messages in a thread before we stop answering peers
 	peerRe       *regexp.Regexp
 	peerMu       sync.Mutex
 	peerLast     map[string]time.Time
@@ -330,7 +331,7 @@ func (b *bridge) onPeerMessage(e *slack.MessageEvent, via string) {
 // neither a whitelisted peer nor addressed to you. Either way it carries that colleague's own
 // authority at most, never your owner's — the delivered message spells that out per kind.
 func (b *bridge) peerKind(e *slack.MessageEvent) string {
-	if e.User == b.selfID || !b.peers[e.User] || b.peerRe == nil || !b.peerRe.MatchString(e.Text) {
+	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil || !b.peerRe.MatchString(e.Text) {
 		return ""
 	}
 	if strings.HasPrefix(e.Text, replyPrefix) {
@@ -717,4 +718,9 @@ func sortDedupe(msgs []slack.Message) []slack.Message {
 		return a < b
 	})
 	return out
+}
+
+// isPeer reports whether user may wake Claude in channel: a peer everywhere, or one listed for that channel only.
+func (b *bridge) isPeer(channel, user string) bool {
+	return b.peers[user] || b.channelPeers[channel][user]
 }

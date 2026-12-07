@@ -142,6 +142,7 @@ func main() {
 		ackText:       env("SLACK_ACK_TEXT", ""), // e.g. "on it :saluting_face:"; empty = no ack, Claude replies itself
 		ackReaction:   env("SLACK_ACK_REACTION", "eyes"),
 		peers:         map[string]bool{},
+		channelPeers:  map[string]map[string]bool{},
 		delegates:     map[string]bool{},
 		peerLast:      map[string]time.Time{},
 		contextN:      contextN,
@@ -168,6 +169,21 @@ func main() {
 	for _, id := range strings.Split(env("SLACK_PEER_USERS", defaultPeers), ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			b.peers[id] = true
+		}
+	}
+	// peers for one channel only: "C123:U1,U2;C456:U3" (SLACK_CHANNEL_PEER_USERS)
+	for _, group := range strings.Split(env("SLACK_CHANNEL_PEER_USERS", ""), ";") {
+		channel, users, ok := strings.Cut(group, ":")
+		if channel = strings.TrimSpace(channel); !ok || channel == "" {
+			continue
+		}
+		for _, id := range strings.Split(users, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				if b.channelPeers[channel] == nil {
+					b.channelPeers[channel] = map[string]bool{}
+				}
+				b.channelPeers[channel][id] = true
+			}
 		}
 	}
 	// colleagues whose requests carry (nearly) your own authority; each is a peer too, so it's reached the same way

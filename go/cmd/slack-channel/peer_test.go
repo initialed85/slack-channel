@@ -111,3 +111,21 @@ func TestAskedByTrusted(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelPeersOnlyCountInTheirChannel(t *testing.T) {
+	b := &bridge{peers: map[string]bool{"UGLOBAL": true}, channelPeers: map[string]map[string]bool{"CJADE": {"UIZZY": true}}}
+	cases := []struct {
+		channel, user string
+		want          bool
+	}{
+		{"CJADE", "UIZZY", true},
+		{"COTHER", "UIZZY", false},
+		{"COTHER", "UGLOBAL", true},
+		{"CJADE", "UNOBODY", false},
+	}
+	for _, c := range cases {
+		if got := b.isPeer(c.channel, c.user); got != c.want {
+			t.Errorf("isPeer(%s, %s) = %v, want %v", c.channel, c.user, got, c.want)
+		}
+	}
+}
