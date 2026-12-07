@@ -259,6 +259,14 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	if !b.markSeen(e.Channel, e.Timestamp) {
 		return
 	}
+	if !followUp {
+		// a tag puts Claude in the thread, so your untagged messages after it reach Claude before it first replies
+		thread := e.ThreadTimestamp
+		if thread == "" {
+			thread = e.Timestamp
+		}
+		b.engaged.touch(e.Channel, thread)
+	}
 	logf("triggered in %s at %s (via %s, follow-up %v)", e.Channel, e.Timestamp, via, followUp)
 	go b.dispatch(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, target, followUp)
 }
