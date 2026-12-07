@@ -244,7 +244,7 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	if strings.HasPrefix(e.Text, replyPrefix) {
 		return // Claude's own replies go out under your name; never let them re-trigger
 	}
-	m := b.trigger.FindStringSubmatch(e.Text)
+	m := b.matchTrigger(e.Text)
 	followUp := false
 	if m == nil {
 		if !b.followUp(e.Channel, e.ThreadTimestamp, e.Text) {
@@ -635,12 +635,13 @@ func (b *bridge) userName(id string) string {
 	if v, ok := b.names.Load(id); ok {
 		return v.(string)
 	}
-	name := id
-	if u, err := b.client().GetUserInfo(id); err == nil {
-		name = u.RealName
-		if u.Profile.DisplayName != "" {
-			name = u.Profile.DisplayName
-		}
+	u, err := b.client().GetUserInfo(id)
+	if err != nil {
+		return id // don't cache a failed lookup, or a transient API error hides that name (and its trigger) until restart
+	}
+	name := u.RealName
+	if u.Profile.DisplayName != "" {
+		name = u.Profile.DisplayName
 	}
 	b.names.Store(id, name)
 	return name
@@ -661,6 +662,19 @@ func (b *bridge) channelName(id string) string {
 }
 
 var mentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
+
+// matchTrigger matches the trigger against the text as typed and, failing that, with Slack mentions resolved to
+// "@name". Picking Claude from Slack's @-autocomplete (the Claude app, or a teammate's Claude user) sends "<@U…>",
+// not the literal "@claude", so without the second pass those tags were silently dropped.
+func (b *bridge) matchTrigger(text string) []string {
+	if m := b.trigger.FindStringSubmatch(text); m != nil {
+		return m
+	}
+	if !strings.Contains(text, "<@") {
+		return nil
+	}
+	return b.trigger.FindStringSubmatch(b.resolveMentions(text))
+}
 
 func (b *bridge) resolveMentions(s string) string {
 	return mentionRe.ReplaceAllStringFunc(s, func(m string) string {

@@ -11,6 +11,9 @@
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
+  <!-- Interactive: no background throttling (App Nap, timer coalescing) while the Mac is idle, which stretched the
+       5-minute RTM stall watchdog out to 15+ minutes of missed tags. It doesn't stop the Mac itself sleeping. -->
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>__STATE_DIR__/launchd.log</string>
   <key>StandardErrorPath</key><string>__STATE_DIR__/launchd.log</string>
   <key>EnvironmentVariables</key>
