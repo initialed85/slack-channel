@@ -35,7 +35,7 @@ func newEngagedLog(stateDir string) *engagedLog {
 	return &engagedLog{path: filepath.Join(stateDir, "engaged.log")}
 }
 
-// touch records that Claude just replied in channel/threadTS.
+// touch records that Claude just replied, or was tagged, in channel/threadTS.
 func (l *engagedLog) touch(channel, threadTS string) {
 	if l == nil || threadTS == "" {
 		return
