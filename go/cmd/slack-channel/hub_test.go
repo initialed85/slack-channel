@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,9 +31,15 @@ func TestParseTokens(t *testing.T) {
 	}
 }
 
+var quietLogger sync.Once
+
+// quietLogs silences logging once for the whole test binary: hub handlers from an earlier test can still be logging
+// as they shut down, so the logger must not be swapped under them.
+func quietLogs() { quietLogger.Do(func() { logger = log.New(io.Discard, "", 0) }) }
+
 func testHub(t *testing.T) (*hub, string) {
 	t.Helper()
-	logger = log.New(io.Discard, "", 0)
+	quietLogs()
 	t.Setenv("SLACK_CHANNEL_AGENTS", "claude,pi")
 	as, err := loadAgents()
 	if err != nil {
@@ -118,5 +125,30 @@ func TestHubHowTo(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestHubGrants(t *testing.T) {
+	h, _ := testHub(t)
+	h.b.agents = nil
+	// a threaded request: the thread, and the request message itself (for its +1)
+	if err := h.deliver("pi", "1", "x", nil); err == nil {
+		t.Fatal("nobody connected")
+	}
+	h.grant("pi", "C0TESTCH1", "1.0")
+	h.grant("pi", "C0TESTCH1", "1.5")
+	if !h.granted("pi", "C0TESTCH1", "1.5") || h.granted("pi", "C0TESTCH1", "1.6") {
+		t.Error("exact message grants")
+	}
+	// a top-level look report: say with no thread_ts needs the topLevel grant
+	if sayThread(map[string]any{}) != topLevel || sayThread(map[string]any{"thread_ts": "1.0"}) != "1.0" {
+		t.Error("sayThread")
+	}
+	if _, err := h.call(&agent{kind: "pi"}, "say", map[string]any{"channel": "D0LOOKDM1", "text": "report"}); err == nil || !strings.Contains(err.Error(), "wasn't delivered") {
+		t.Errorf("top-level say without a grant: %v", err)
+	}
+	h.grant("pi", "D0LOOKDM1", topLevel)
+	if _, err := h.call(&agent{kind: "pi"}, "say", map[string]any{"channel": "D0LOOKDM1", "text": "report"}); err == nil || strings.Contains(err.Error(), "wasn't delivered") {
+		t.Errorf("top-level say with the grant should get past it (then fail: no Slack): %v", err)
 	}
 }

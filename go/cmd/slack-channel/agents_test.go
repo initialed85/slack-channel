@@ -1,8 +1,6 @@
 package main
 
 import (
-	"io"
-	"log"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -129,7 +127,7 @@ func TestReplyHowToCodex(t *testing.T) {
 
 func TestInboxPerAgent(t *testing.T) {
 	dir := t.TempDir()
-	logger = log.New(io.Discard, "", 0)
+	quietLogs()
 	for _, k := range []string{"claude", "codex"} {
 		writeInbox(dir, "hi "+k, map[string]string{"channel": "C1", "ts": "1.2", "agent": k})
 	}

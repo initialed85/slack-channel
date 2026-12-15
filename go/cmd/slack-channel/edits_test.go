@@ -1,8 +1,6 @@
 package main
 
 import (
-	"io"
-	"log"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,7 +11,7 @@ import (
 type forwarded struct{ ts, oldText, newText, target, threadTS string }
 
 func editTestBridge(t *testing.T) (*bridge, *[]forwarded) {
-	logger = log.New(io.Discard, "", 0)
+	quietLogs()
 	var got []forwarded
 	b := &bridge{
 		selfID:        "UME",
@@ -106,9 +104,9 @@ func TestEditContent(t *testing.T) {
 
 func TestStripReplyPrefix(t *testing.T) {
 	cases := map[string]string{
-		":robot_face: *Claude:* done":                        "done",
-		":robot_face: *Claude:*done":                         "done",
-		":robot_face: *Claude:* :robot_face: *Claude:* done": "done",
+		":robot_face: *Claude:* done":                             "done",
+		":robot_face: *Claude:*done":                              "done",
+		":robot_face: *Claude:* :robot_face: *Claude:* done":      "done",
 		":robot_face: *Claude (Ed's):* hi":                        "hi",
 		":robot_face: *Claude:* :robot_face: *Claude (Ed's):* yo": "yo",
 		"done":                         "done",

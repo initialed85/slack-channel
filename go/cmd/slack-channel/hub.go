@@ -242,12 +242,20 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	if err := c.send(hubMsg{Type: "request", ID: id, Text: content, Meta: meta}); err != nil {
 		return err
 	}
-	h.grant(kind, meta["channel"], threadOf(meta))
+	thread := threadOf(meta)
+	if thread == "" {
+		thread = topLevel // a look report with no SLACK_LOOK_THREAD goes top-level in the look DM
+	}
+	h.grant(kind, meta["channel"], thread)
+	h.grant(kind, meta["channel"], meta["ts"]) // the request itself, for its +1
 	if meta["react_channel"] != "" { // a look: it reports in the look DM, and reacts on the original
 		h.grant(kind, meta["react_channel"], meta["react_ts"])
 	}
 	return nil
 }
+
+// topLevel stands in for "no thread" in a grant: a post at the top of the channel rather than in a thread.
+const topLevel = "top"
 
 func (h *hub) grant(kind, channel, thread string) {
 	if channel == "" || thread == "" {
@@ -275,6 +283,14 @@ func (h *hub) granted(kind, channel, thread string) bool {
 	return ok && time.Since(t) <= grantTTL
 }
 
+// sayThread is the grant a say needs: its thread, or topLevel for a post outside any thread.
+func sayThread(args map[string]any) string {
+	if th := hubArg(args, "thread_ts"); th != "" {
+		return th
+	}
+	return topLevel
+}
+
 func hubArg(args map[string]any, k string) string {
 	switch v := args[k].(type) {
 	case string:
@@ -290,18 +306,9 @@ func hubArg(args map[string]any, k string) string {
 // call runs one tool for an agent. Writes are limited to threads delivered to it.
 func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	b := h.b
-	// writes first check the grant, so a thread never delivered to this agent is refused whatever else is going on
-	if tool == "say" || tool == "react" {
-		ch := hubArg(args, "channel")
-		if convIDRe.MatchString(ch) {
-			th := hubArg(args, "thread_ts")
-			if tool == "react" && th == "" {
-				th = hubArg(args, "ts")
-			}
-			if !h.granted(a.kind, ch, th) && !(tool == "react" && h.granted(a.kind, ch, hubArg(args, "ts"))) {
-				return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, th, a.kind)
-			}
-		}
+	// say checks the grant first, so a thread never delivered to this agent is refused whatever else is going on
+	if ch := hubArg(args, "channel"); tool == "say" && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
+		return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, hubArg(args, "thread_ts"), a.kind)
 	}
 	if b.client() == nil {
 		return "", fmt.Errorf("not connected to Slack")
@@ -320,7 +327,7 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 			return "", err
 		}
 		th := hubArg(args, "thread_ts")
-		if !h.granted(a.kind, ch, th) {
+		if !h.granted(a.kind, ch, sayThread(args)) {
 			return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
 		}
 		_, ts, err := b.sayAs(a, ch, th, b.mentionRequester(ch, th, hubArg(args, "text")))
@@ -331,12 +338,13 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 			return "", err
 		}
 		ts := hubArg(args, "ts")
-		thread := hubArg(args, "thread_ts")
-		if thread == "" {
-			thread = ts
-		}
-		if !h.granted(a.kind, ch, thread) && !h.granted(a.kind, ch, ts) {
-			return "", fmt.Errorf("react: %s/%s wasn't delivered to %s", ch, ts, a.kind)
+		// the message itself was delivered (or is a granted thread's root); otherwise ask Slack which thread it's
+		// in, rather than trusting a thread_ts from the agent
+		if !h.granted(a.kind, ch, ts) {
+			_, thread, err := b.messageText(ch, ts)
+			if err != nil || thread == "" || !h.granted(a.kind, ch, thread) {
+				return "", fmt.Errorf("react: %s/%s isn't in a thread delivered to %s", ch, ts, a.kind)
+			}
 		}
 		return "reacted", b.client().AddReaction(strings.Trim(hubArg(args, "emoji"), ":"), slack.NewRefToMessage(ch, ts))
 	case "read":
