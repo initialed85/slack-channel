@@ -189,3 +189,29 @@ func TestEveryones(t *testing.T) {
 		t.Errorf("mid-sentence doesn't hop: %q", got)
 	}
 }
+
+func TestOwnersAgents(t *testing.T) {
+	b := testAgents(t)
+	b.selfID = "U0OWNER01"
+	b.names.Store("U0OWNER01", "ed")
+	b.names.Store("U0OTHER01", "aaron")
+	claude, codex := b.agent("claude"), b.agent("codex")
+	for _, s := range []string{"<@U0OWNER01>'s agents, roll call", "<@U0OWNER01|ed>’s Agents hi"} {
+		if b.matchAgentTrigger(claude, s) == nil || b.matchAgentTrigger(codex, s) == nil {
+			t.Errorf("%q should reach claude and codex", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "<@U0OWNER01>'s codex?") == nil || b.matchAgentTrigger(claude, "<@U0OWNER01>'s codex?") != nil {
+		t.Error("<@you>'s codex reaches codex only")
+	}
+	if b.matchAgentTrigger(claude, "<@U0OTHER01>'s agents hi") != nil {
+		t.Error("someone else's agents are their bridge's business")
+	}
+	if b.matchAgentTrigger(claude, "`<@U0OWNER01>'s agents`") != nil {
+		t.Error("not inside code")
+	}
+	got := leadingTags(":robot_face: *Codex:* <@U0OWNER01>'s agents: done?")
+	if b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("an agent post can lead with it: %q", got)
+	}
+}

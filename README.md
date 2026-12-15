@@ -244,6 +244,9 @@ way, with peer or delegate authority as usual; anyone else is ignored. Written b
 - In a DM or group DM `@everyone` stays plain text, so this pings nobody. In a workspace-wide channel Slack turns
   it into a real @everyone (`<!everyone>`), which does ping people: there, write plain `everyone's claude`. All
   three forms work, case doesn't matter, and a curly apostrophe is fine.
+- `<@you>'s agents` (or `<@you>'s codex`, `'s pi`) is the same for one person's bridge: from you it reaches all your
+  agents (or that one); from a whitelisted colleague, the peer rules apply. Each bridge answers only its own
+  owner's tag, so `<@aaron>'s agents` is Aaron's bridge's to answer.
 - Not inside code. An agent's post that starts with it follows the agent-to-agent rules, and it counts toward the
   same caps.
 - From a colleague it reaches your Claude only: their Codex and Pi requests aren't passed on (yet).

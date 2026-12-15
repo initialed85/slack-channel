@@ -114,7 +114,7 @@ func (b *bridge) login() error {
 	b.api, b.d, b.token, b.selfID = api, d, x, at.UserID
 	b.mu.Unlock()
 	b.ownerName = b.userName(at.UserID)
-	b.peerRe = regexp.MustCompile(`(?i)<@` + at.UserID + `(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?claude\b`)
+	b.peerRe = regexp.MustCompile(`(?i)<@` + at.UserID + `(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?(?:claude|agents)\b`)
 	logf("logged in to %s as %s (%s)", at.URL, at.User, at.UserID)
 	return nil
 }
@@ -791,6 +791,23 @@ var codeRe = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
 // (which Slack sends as <!everyone>) also works, but pings people.
 var everyoneRe = regexp.MustCompile(`(?i)(?:^|[\s(])(?:<!everyone(?:\|[^>]*)?>|@?everyone)['\x{2019}]s\s+@?([a-z]+)\b`)
 
+// possessiveRe is "<@U…>'s <kind>": a person's agent (claude, codex, pi, or agents for all of them).
+var possessiveRe = regexp.MustCompile(`(?i)<@([A-Z0-9]+)(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?([a-z]+)\b`)
+
+// ownerAddresses says whether text (code already stripped) addresses this bridge owner's agent of this kind:
+// "<@you>'s codex", or "<@you>'s agents" for every one.
+func (b *bridge) ownerAddresses(kind, text string) bool {
+	if b.selfID == "" {
+		return false
+	}
+	for _, m := range possessiveRe.FindAllStringSubmatch(text, -1) {
+		if m[1] == b.selfID && (strings.EqualFold(m[2], kind) || strings.EqualFold(m[2], "agents")) {
+			return true
+		}
+	}
+	return false
+}
+
 // everyoneFor says whether text (code already stripped) addresses everyone's agent of this kind.
 func everyoneFor(kind, text string) bool {
 	for _, m := range everyoneRe.FindAllStringSubmatch(text, -1) {
@@ -808,6 +825,9 @@ func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 	text = codeRe.ReplaceAllString(text, " ")
 	if everyoneFor(a.kind, text) {
 		return []string{"everyone's " + a.kind} // no session suffix: its default target
+	}
+	if b.ownerAddresses(a.kind, text) {
+		return []string{"<@owner>'s " + a.kind}
 	}
 	if m := a.trigger.FindStringSubmatch(text); m != nil {
 		return m
