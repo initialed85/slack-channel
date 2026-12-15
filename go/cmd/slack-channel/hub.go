@@ -351,8 +351,16 @@ func hubArg(args map[string]any, k string) string {
 func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	b := h.b
 	// say checks the grant first, so a thread never delivered to this agent is refused whatever else is going on
-	if ch := hubArg(args, "channel"); tool == "say" && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
-		return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, hubArg(args, "thread_ts"), a.kind)
+	writes := tool == "say" || tool == "upload"
+	if ch := hubArg(args, "channel"); writes && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
+		return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, hubArg(args, "thread_ts"), a.kind)
+	}
+	var up hubUpload
+	if tool == "upload" {
+		var err error
+		if up, err = parseUpload(args); err != nil {
+			return "", err
+		}
 	}
 	if b.client() == nil || !b.slackUp.Load() {
 		return "", fmt.Errorf("Slack is reconnecting; try this again in a minute")
@@ -374,8 +382,23 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		if !h.granted(a.kind, ch, sayThread(args)) {
 			return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
 		}
-		_, ts, err := b.sayAs(a, ch, th, b.mentionRequester(ch, th, hubArg(args, "text")))
+		text := rewriteAgentMentions(hubArg(args, "text"), b.resolveUser)
+		_, ts, err := b.sayAs(a, ch, th, b.mentionRequester(ch, th, text))
 		return "sent " + ts, err
+	case "upload":
+		ch, err := channel()
+		if err != nil {
+			return "", err
+		}
+		th := hubArg(args, "thread_ts")
+		if !h.granted(a.kind, ch, sayThread(args)) {
+			return "", fmt.Errorf("upload: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
+		}
+		comment := rewriteAgentMentions(hubArg(args, "comment"), b.resolveUser)
+		if err := b.uploadAs(a, ch, th, up, comment); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("uploaded %s (%d bytes)", up.filename, len(up.data)), nil
 	case "react":
 		ch, err := channel()
 		if err != nil {
@@ -437,7 +460,7 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		hits, err := b.findUsers(hubArg(args, "query"))
 		return formatUsers(hits, 20), err
 	}
-	return "", fmt.Errorf("unknown tool %q (say, react, read, history, search, channel, user)", tool)
+	return "", fmt.Errorf("unknown tool %q (say, upload, react, read, history, search, channel, user)", tool)
 }
 
 // hubHowTo is the reply footer for an agent on the hub: it calls the slack tool, not the CLI.
@@ -457,6 +480,7 @@ func hubHowTo(owner string, meta map[string]string) string {
 ---
 %[9]s
 - Reply with the slack tool: action=say channel=%[2]s thread_ts=%[3]s text=... (posts as %[1]s, marked as %[4]s; everyone in %[5]s sees it, so keep it short). They answer with "@%[6]s ..." in the same thread.
+- Attach a file (image, PDF...): action=upload channel=%[2]s thread_ts=%[3]s path=<local file> comment=... Never put files on outside hosts (catbox etc.).
 - More context: action=read channel=%[2]s ts=%[3]s (also history, search, channel, user)
 - When finished: action=react channel=%[7]s ts=%[8]s emoji=+1 (or "question" if you're blocked on them)
 - When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.

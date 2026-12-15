@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createSlackHub } from "./slack-hub.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { createSlackHub, uploadArgs } from "./slack-hub.ts";
 
 /** Stands in for the global WebSocket: records what is sent and lets the test play the hub. */
 class FakeSocket {
@@ -98,4 +102,22 @@ test("round-trips calls, and fails them cleanly when not connected", async () =>
   sock.close();
   assert.match((await pending).error ?? "", /closed/);
   hub.disconnect();
+});
+
+test("upload args: reads the file, base64s it, and guesses the MIME type", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-hub-"));
+  const f = join(dir, "meme.PNG");
+  writeFileSync(f, "png bytes");
+  const a = await uploadArgs({ path: f, channel: "C1", thread_ts: "1.2", comment: "look" });
+  assert.equal(a.filename, "meme.PNG");
+  assert.equal(a.mime_type, "image/png");
+  assert.equal(Buffer.from(String(a.data), "base64").toString(), "png bytes");
+  assert.equal(a.channel, "C1");
+  assert.equal(a.comment, "look");
+  assert.equal("path" in a, false);
+  const b = await uploadArgs({ path: f, filename: "x.bin", mime_type: "application/x-thing" });
+  assert.equal(b.filename, "x.bin");
+  assert.equal(b.mime_type, "application/x-thing");
+  await assert.rejects(uploadArgs({}), /needs path/);
+  await assert.rejects(uploadArgs({ path: dir }), /isn't a file/);
 });
