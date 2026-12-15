@@ -93,6 +93,22 @@ func (b *bridge) followUp(a *agent, channel, threadTS, text string) bool {
 	return !last.IsZero() && time.Since(last) < b.followTTL
 }
 
+// lastAddressed picks, among the agents that would follow this untagged message, the one most recently addressed
+// in the thread (it replied, or you tagged it); nil if none follows.
+func (b *bridge) lastAddressed(channel, threadTS, text string) *agent {
+	var best *agent
+	var bestAt time.Time
+	for _, a := range b.agentList() {
+		if !b.followUp(a, channel, threadTS, text) {
+			continue
+		}
+		if at := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS)); best == nil || at.After(bestAt) {
+			best, bestAt = a, at
+		}
+	}
+	return best
+}
+
 // markUnread puts your read marker back to just before Claude's reply, so the reply shows up as unread for you
 // (Slack marks it read, because as far as it knows you wrote it). In a thread that's the thread's own marker
 // (subscriptions.thread.mark, which the web client uses; there's no public API for thread read state).

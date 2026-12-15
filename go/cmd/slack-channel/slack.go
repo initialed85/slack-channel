@@ -266,14 +266,24 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	}
 	followUp := len(hits) == 0
 	if followUp {
-		for _, a := range b.agentList() {
-			if b.followUp(a, e.Channel, e.ThreadTimestamp, e.Text) {
-				hits = append(hits, hit{a, a.target})
-			}
+		// untagged: only the agent last addressed in this thread (last to reply, or last tagged) hears it, so
+		// two following agents don't both answer
+		if a := b.lastAddressed(e.Channel, e.ThreadTimestamp, e.Text); a != nil {
+			hits = append(hits, hit{a, a.target})
 		}
 	}
 	if len(hits) == 0 || !b.markSeen(e.Channel, e.Timestamp) {
 		return
+	}
+	if !followUp && b.followTTL > 0 {
+		// being tagged into a thread counts as being addressed there: it follows, and wins the next untagged message
+		thread := e.ThreadTimestamp
+		if thread == "" {
+			thread = e.Timestamp
+		}
+		for _, h := range hits {
+			b.engaged.touch(engagedKey(h.a.kind, e.Channel, thread))
+		}
 	}
 	for _, h := range hits {
 		logf("triggered %s in %s at %s (via %s, follow-up %v)", h.a.kind, e.Channel, e.Timestamp, via, followUp)
