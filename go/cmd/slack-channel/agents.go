@@ -44,9 +44,24 @@ func loadAgents() ([]*agent, error) {
 		if kind == "" {
 			continue
 		}
+		a, err := buildAgent(kind)
+		if err != nil {
+			return nil, fmt.Errorf("SLACK_CHANNEL_AGENTS: %w", err)
+		}
+		out = append(out, a)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("SLACK_CHANNEL_AGENTS names no agents")
+	}
+	return out, nil
+}
+
+// buildAgent makes one agent from its SLACK_CHANNEL_<AGENT>_* settings and defaults.
+func buildAgent(kind string) (*agent, error) {
+	{
 		d, ok := agentDefaults[kind]
 		if !ok {
-			return nil, fmt.Errorf("SLACK_CHANNEL_AGENTS: unknown agent %q (know claude, codex)", kind)
+			return nil, fmt.Errorf("unknown agent %q (know claude, codex)", kind)
 		}
 		up := "SLACK_CHANNEL_" + strings.ToUpper(kind) + "_"
 		trigger, ack, look, target := d.trigger, d.ack, d.look, "slack"
@@ -64,19 +79,15 @@ func loadAgents() ([]*agent, error) {
 		if mode != "follow" && mode != "explicit" {
 			return nil, fmt.Errorf("%sFOLLOW_MODE=%q: want follow or explicit", up, mode)
 		}
-		out = append(out, &agent{
+		return &agent{
 			kind: kind, name: d.name, trigger: re,
 			prefix: env(up+"PREFIX", ":robot_face: *"+d.name+":* "),
 			ack:    env(up+"ACK_REACTION", ack),
 			look:   env(up+"LOOK_REACTION", look),
 			follow: mode == "follow",
 			target: env(up+"TARGET", target),
-		})
+		}, nil
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("SLACK_CHANNEL_AGENTS names no agents")
-	}
-	return out, nil
 }
 
 // agentList is the configured agents; a bridge built without any (tests) gets Claude from its older fields.

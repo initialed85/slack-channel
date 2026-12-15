@@ -27,9 +27,9 @@ type bridge struct {
 	// defaultTarget is the session name plain "@claude" goes to
 	defaultTarget string
 	ackText       string
-	ackReaction   string // emoji put on your message once a session has it
+	ackReaction   string   // emoji put on your message once a session has it
 	agents        []*agent // who can be woken, and how each looks in Slack (agents.go)
-	ownerName     string // your display name, from Slack
+	ownerName     string   // your display name, from Slack
 
 	// Claude-to-Claude: colleagues' Claudes post as them, prefixed with replyPrefix, addressing "<@you>'s claude".
 	peers        map[string]bool            // Slack user IDs whose (Claude's) messages may reach you
