@@ -65,3 +65,12 @@ func TestReplyHowToFromAgent(t *testing.T) {
 		t.Error("an agent's request must not read as Ed's own")
 	}
 }
+
+func TestHubHowToFromAgent(t *testing.T) {
+	out := hubHowTo("Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "pi", "from_agent": "claude"})
+	for _, want := range []string{"This came from Claude", "NOT from Ed", "start with its @tag"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

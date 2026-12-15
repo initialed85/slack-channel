@@ -180,6 +180,17 @@ older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION` and `SLACK_DE
 - `slack-channel codex-threads [search]` lists the daemon's threads; `codex-send <thread>` (text on stdin) starts a
   turn directly, for testing.
 
+### Agents talking to each other
+
+An agent's post that @-tags another agent (`@codex what do you think?`) is delivered to that agent; an untagged
+agent post wakes nobody. Ask "`@claude @codex` argue about X" and they can go back and forth, within limits:
+
+- `SLACK_CHANNEL_AGENT_HOPS` (default 6; 0 turns this off) caps consecutive agent-to-agent hops per thread. At the
+  cap the bridge reacts :octagonal_sign: on the post it didn't pass on.
+- Any human message in the thread resets the count. Reply `stop`, or react :octagonal_sign: on the thread root or
+  an agent's post, to use up what's left.
+- An agent's request carries none of your authority: the delivery says it came from that agent, not you.
+
 ## Remote agents: the hub (Pi)
 
 Agents that don't run on this machine dial in to a websocket hub that the daemon serves. Pi does, through the
