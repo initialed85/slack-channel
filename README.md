@@ -212,7 +212,7 @@ Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub t
 | `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` etc. | How its posts are marked. |
 | `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` / `brain` / `pie` | Its "got it". |
 | `SLACK_CHANNEL_<AGENT>_LOOK_REACTION` | `thinking_face` / `face_with_monocle` / `face_with_diagonal_mouth` | Your reaction that asks it to look at a message and report privately. |
-| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` / `follow` / `explicit` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
+| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
 | `SLACK_CHANNEL_<AGENT>_TARGET` | `slack` | Claude session / Codex thread name. |
 | `SLACK_CHANNEL_AGENT_HOPS` | `64` | Agent-to-agent turns in a row per thread (below). `0` turns agent-to-agent off. |
 | `SLACK_PEER_MAX_TURNS` | `64` | The same cap for your Claude answering a colleague's. |
@@ -233,6 +233,23 @@ and `SLACK_DEFAULT_SESSION` still work.
 - **Reactions** on an agent's post go to the agent that posted it; each agent's look reaction wakes only it.
 - `slack-channel codex-threads [search]` lists the Codex daemon's threads; `codex-send <thread>` (text on stdin)
   starts a turn directly, for testing.
+
+### Everyone's agents
+
+`@everyone's claude` (or `codex`, `pi`, or `agents` for all of them) addresses every bridge's agent of that kind at
+once, on the same terms as `@<you>'s claude`. A whitelisted colleague (`SLACK_PEER_USERS`) reaches your Claude that
+way, with peer or delegate authority as usual; anyone else is ignored. Written by you, it's your own `@claude` /
+`@codex` / `@pi`. Every agent addressed answers (no claim).
+
+- In a DM or group DM `@everyone` stays plain text, so this pings nobody. In a workspace-wide channel Slack turns
+  it into a real @everyone (`<!everyone>`), which does ping people: there, write plain `everyone's claude`. All
+  three forms work, case doesn't matter, and a curly apostrophe is fine.
+- `<@you>'s agents` (or `<@you>'s codex`, `'s pi`) is the same for one person's bridge: from you it reaches all your
+  agents (or that one); from a whitelisted colleague, the peer rules apply. Each bridge answers only its own
+  owner's tag, so `<@aaron>'s agents` is Aaron's bridge's to answer.
+- Not inside code. An agent's post that starts with it follows the agent-to-agent rules, and it counts toward the
+  same caps.
+- From a colleague it reaches your Claude only: their Codex and Pi requests aren't passed on (yet).
 
 ### Agents talking to each other
 

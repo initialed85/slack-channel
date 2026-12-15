@@ -114,7 +114,7 @@ func (b *bridge) login() error {
 	b.api, b.d, b.token, b.selfID = api, d, x, at.UserID
 	b.mu.Unlock()
 	b.ownerName = b.userName(at.UserID)
-	b.peerRe = regexp.MustCompile(`(?i)<@` + at.UserID + `(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?claude\b`)
+	b.peerRe = regexp.MustCompile(`(?i)<@` + at.UserID + `(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?(?:claude|agents)\b`)
 	logf("logged in to %s as %s (%s)", at.URL, at.User, at.UserID)
 	return nil
 }
@@ -397,7 +397,11 @@ func (b *bridge) onPeerMessage(e *slack.MessageEvent, via string) {
 // neither a whitelisted peer nor addressed to you. Either way it carries that colleague's own
 // authority at most, never your owner's — the delivered message spells that out per kind.
 func (b *bridge) peerKind(e *slack.MessageEvent) string {
-	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil || !b.peerRe.MatchString(e.Text) {
+	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil {
+		return ""
+	}
+	// "<@you>'s claude", or the broadcast "everyone's claude" (not inside code)
+	if plain := codeRe.ReplaceAllString(e.Text, " "); !b.peerRe.MatchString(plain) && !everyoneFor("claude", plain) {
 		return ""
 	}
 	if isAgentPost(e.Text) {
@@ -782,11 +786,49 @@ func (b *bridge) matchTrigger(text string) []string {
 // codeRe matches Slack code blocks and spans: a tag quoted as code is an example, not a tag.
 var codeRe = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
 
+// everyoneRe is the broadcast address: "everyone's claude" (or codex, pi, or agents for all of them) reaches every
+// bridge's agent of that kind, on the same terms as "<@owner>'s claude". Plain text is the form to use: @everyone
+// (which Slack sends as <!everyone>) also works, but pings people.
+var everyoneRe = regexp.MustCompile(`(?i)(?:^|[\s(])(?:<!everyone(?:\|[^>]*)?>|@?everyone)['\x{2019}]s\s+@?([a-z]+)\b`)
+
+// possessiveRe is "<@U…>'s <kind>": a person's agent (claude, codex, pi, or agents for all of them).
+var possessiveRe = regexp.MustCompile(`(?i)<@([A-Z0-9]+)(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?([a-z]+)\b`)
+
+// ownerAddresses says whether text (code already stripped) addresses this bridge owner's agent of this kind:
+// "<@you>'s codex", or "<@you>'s agents" for every one.
+func (b *bridge) ownerAddresses(kind, text string) bool {
+	if b.selfID == "" {
+		return false
+	}
+	for _, m := range possessiveRe.FindAllStringSubmatch(text, -1) {
+		if m[1] == b.selfID && (strings.EqualFold(m[2], kind) || strings.EqualFold(m[2], "agents")) {
+			return true
+		}
+	}
+	return false
+}
+
+// everyoneFor says whether text (code already stripped) addresses everyone's agent of this kind.
+func everyoneFor(kind, text string) bool {
+	for _, m := range everyoneRe.FindAllStringSubmatch(text, -1) {
+		if strings.EqualFold(m[1], kind) || strings.EqualFold(m[1], "agents") {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 	if a == nil || a.trigger == nil {
 		return nil
 	}
 	text = codeRe.ReplaceAllString(text, " ")
+	if everyoneFor(a.kind, text) {
+		return []string{"everyone's " + a.kind} // no session suffix: its default target
+	}
+	if b.ownerAddresses(a.kind, text) {
+		return []string{"<@owner>'s " + a.kind}
+	}
 	if m := a.trigger.FindStringSubmatch(text); m != nil {
 		return m
 	}

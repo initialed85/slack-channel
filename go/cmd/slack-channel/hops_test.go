@@ -153,3 +153,73 @@ func TestStopOnUntaggedAgentPost(t *testing.T) {
 		t.Error("a stop reaction on an untagged agent post stops its thread")
 	}
 }
+
+func TestEveryones(t *testing.T) {
+	b := testAgents(t)
+	claude, codex := b.agent("claude"), b.agent("codex")
+	for _, s := range []string{"everyone's claude, who's on call?", "EVERYONE’S CLAUDE hi", "(everyone's @claude) ping"} {
+		if b.matchAgentTrigger(claude, s) == nil {
+			t.Errorf("%q should reach claude", s)
+		}
+		if b.matchAgentTrigger(codex, s) != nil {
+			t.Errorf("%q isn't for codex", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "everyone's codex: thoughts?") == nil {
+		t.Error("everyone's codex reaches codex")
+	}
+	if b.matchAgentTrigger(claude, "try `everyone's claude` sometime") != nil {
+		t.Error("not inside code")
+	}
+	if got := leadingTags(":robot_face: *Codex:* everyone's claude, any objections?"); got == "" || b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("an agent post can start with everyone's claude: %q", got)
+	}
+	for _, s := range []string{"everyone's agents: roll call", "@everyone's agents roll call", "<!everyone>'s agents roll call", "<!everyone|@everyone>’s claude hi"} {
+		if b.matchAgentTrigger(claude, s) == nil {
+			t.Errorf("%q should reach claude", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "@everyone's agents, roll call") == nil {
+		t.Error("everyone's agents reaches codex too")
+	}
+	if b.matchAgentTrigger(claude, "everyone's lunch is here") != nil {
+		t.Error("only agent kinds")
+	}
+	for _, post := range []string{":robot_face: *Codex:* @everyone's agents, done?", ":robot_face: *Codex:* <!everyone>'s claude hi"} {
+		if got := leadingTags(post); b.matchAgentTrigger(claude, got) == nil {
+			t.Errorf("%q: leading tag %q should reach claude", post, got)
+		}
+	}
+	if got := leadingTags(":robot_face: *Codex:* I asked everyone's claude earlier"); got != "" {
+		t.Errorf("mid-sentence doesn't hop: %q", got)
+	}
+}
+
+func TestOwnersAgents(t *testing.T) {
+	b := testAgents(t)
+	b.selfID = "U0OWNER01"
+	b.names.Store("U0OWNER01", "ed")
+	b.names.Store("U0OTHER01", "aaron")
+	claude, codex := b.agent("claude"), b.agent("codex")
+	for _, s := range []string{"<@U0OWNER01>'s agents, roll call", "<@U0OWNER01|ed>’s Agents hi"} {
+		if b.matchAgentTrigger(claude, s) == nil || b.matchAgentTrigger(codex, s) == nil {
+			t.Errorf("%q should reach claude and codex", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "<@U0OWNER01>'s codex?") == nil || b.matchAgentTrigger(claude, "<@U0OWNER01>'s codex?") != nil {
+		t.Error("<@you>'s codex reaches codex only")
+	}
+	if b.matchAgentTrigger(claude, "<@U0OTHER01>'s agents hi") != nil {
+		t.Error("someone else's agents are their bridge's business")
+	}
+	if b.matchAgentTrigger(claude, "`<@U0OWNER01>'s agents`") != nil {
+		t.Error("not inside code")
+	}
+	if got := leadingTags(":robot_face: *Codex:* <@U0OWNER01>'s Agents: done?"); b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("case doesn't matter in a hop: %q", got)
+	}
+	got := leadingTags(":robot_face: *Codex:* <@U0OWNER01>'s agents: done?")
+	if b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("an agent post can lead with it: %q", got)
+	}
+}

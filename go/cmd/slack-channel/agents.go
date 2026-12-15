@@ -36,7 +36,7 @@ type agent struct {
 var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }{
 	"claude": {"Claude", `(?i)(?:^|[\s(])@claude(?::([A-Za-z0-9._-]+))?\b`, "eyes", "thinking_face", "follow"},
 	"codex":  {"Codex", `(?i)(?:^|[\s(])@codex\b`, "brain", "face_with_monocle", "follow"},
-	"pi":     {"Pi", `(?i)(?:^|[\s(])@pi\b`, "pie", "face_with_diagonal_mouth", "explicit"}, // on the hub (hub.go)
+	"pi":     {"Pi", `(?i)(?:^|[\s(])@pi\b`, "pie", "face_with_diagonal_mouth", "follow"}, // on the hub (hub.go)
 }
 
 func loadAgents() ([]*agent, error) {

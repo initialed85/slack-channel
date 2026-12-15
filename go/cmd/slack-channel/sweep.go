@@ -94,7 +94,8 @@ func (b *bridge) sweepQueries() []string {
 	// backfilled, so an untagged follow-up lost to an RTM gap was gone for good (Ed, 2026-11-27).
 	q := []string{"from:<@" + b.selfID + ">"}
 	if len(b.peers) > 0 || len(b.channelPeers) > 0 {
-		q = append(q, "claude <@"+b.selfID+">")
+		// a colleague addresses your Claude as "<@you>'s claude" / "<@you>'s agents", or everyone's at once
+		q = append(q, "claude <@"+b.selfID+">", "agents <@"+b.selfID+">", "everyone claude", "everyone agents")
 	}
 	return q
 }

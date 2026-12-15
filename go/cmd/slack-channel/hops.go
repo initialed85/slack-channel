@@ -128,7 +128,7 @@ func (h *hopLog) stop(item string, max int) {
 	h.n[item] = max
 }
 
-var leadTagRe = regexp.MustCompile(`^\s*(<@[A-Z0-9]+>|@[A-Za-z0-9._'-]+(?::[A-Za-z0-9._-]+)?)[\s,:;]*`)
+var leadTagRe = regexp.MustCompile(`^\s*(<@[A-Z0-9]+(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?(?i:[a-z]+)|(?i:(?:<!everyone(?:\|[^>]*)?>|@?everyone)['\x{2019}]s\s+@?[a-z]+)|<@[A-Z0-9]+>|@[A-Za-z0-9._'-]+(?::[A-Za-z0-9._-]+)?)[\s,:;]*`)
 
 // leadingTags is the run of @-tags an agent's post starts with (after its marker): "@codex @pi what now?" gives
 // "@codex @pi". Only these address another agent; a tag mid-sentence ("you can @pi from here") doesn't.
