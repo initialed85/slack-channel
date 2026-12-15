@@ -4,3 +4,4 @@ go/bin/
 .env
 # state/logs, if someone points the state dir into the repo
 *.log
+go/slack-channel
