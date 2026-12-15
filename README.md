@@ -153,32 +153,85 @@ lock: a Claude that dies after claiming leaves its hand up, so take a stale :rai
 `<channel>` can also be a user id (`U…`): it means your DM with that person. Set `SLACK_CHANNEL_SHOW_TS=1`
 to have `read`/`history` print each message's `ts`, ready for `edit`/`delete`.
 
-## Codex (and other agents)
+## Agents: Claude, Codex and Pi
 
-Besides Claude, the bridge can wake Codex: `@codex ...` in Slack starts a turn on the Codex thread named `slack`
-(created if missing) in the Codex app-server daemon (`codex app-server daemon start`; the bridge starts it if it
-isn't up). Codex answers with `slack-channel say --as codex ...`, so its posts are marked `:robot_face: *Codex:*`.
-Turn it on with `SLACK_CHANNEL_AGENTS=claude,codex`. Each agent has its own settings:
+The bridge can wake three kinds of agent. Pick them with `SLACK_CHANNEL_AGENTS` (default `claude`); every one you
+tag gets the message (`@claude and @codex, compare notes` reaches both), and each posts marked as itself
+(`:robot_face: *Claude:*`, `*Codex:*`, `*Pi:*`).
 
-| Variable (`<AGENT>` = `CLAUDE`, `CODEX`) | Claude default | Codex default |
+### Claude (on by default)
+
+Start a Claude Code session named `slack` (or whatever `SLACK_DEFAULT_SESSION` says); the bridge delivers into it
+over Claude Code's session socket. `@claude:<name>` reaches a session with another name.
+
+### Codex
+
+1. `SLACK_CHANNEL_AGENTS=claude,codex` in `.env`, then restart the service.
+2. That's it: the bridge runs `codex app-server daemon start` at startup (idempotent; it says `alreadyRunning` if
+   the daemon is up) and again whenever the socket is dead. It uses the socket path the daemon reports, so a
+   non-default `CODEX_HOME` just works; `SLACK_CODEX_SOCKET` overrides it.
+3. `@codex ...` starts a turn on the Codex thread named `slack` (created if missing; it's in `codex resume` like any
+   other). Codex answers with `slack-channel say --as codex ...`.
+4. **Approvals:** a Slack turn can't approve anything. If Codex asks to run something that needs approval, the
+   bridge declines it and posts a :question: in the thread saying what Codex wanted; do it at the terminal.
+   `SLACK_CODEX_APPROVAL_POLICY` (`untrusted`, `on-request`, `never`) sets a policy for Slack turns; unset, it's
+   Codex's own config.
+
+### Pi
+
+Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub the daemon serves.
+
+1. On the bridge, in `.env`:
+   ```
+   SLACK_CHANNEL_AGENTS=claude,codex,pi
+   SLACK_CHANNEL_HUB_ADDR=127.0.0.1:8765
+   SLACK_CHANNEL_AGENT_TOKENS=pi=<long random, e.g. openssl rand -hex 32>
+   ```
+   For Pi on another machine, use an address it can reach (your tailnet IP) plus `SLACK_CHANNEL_HUB_ALLOW_REMOTE=1`,
+   or TLS (`SLACK_CHANNEL_HUB_TLS_CERT` / `_TLS_KEY`).
+2. Install the extension (it's in this repo): `pi install git:github.com/initialed85/slack-channel`
+3. Start the Pi session the bridge talks to:
+   ```sh
+   PI_SLACK_HUB_URL=ws://127.0.0.1:8765/agent PI_SLACK_HUB_TOKEN="$(cat <token file>)" pi -n slack
+   ```
+   The extension is inert in every other session, and when those two variables aren't set. `PI_SLACK_SESSION`
+   changes the session name it looks for.
+4. `@pi ...` reaches it; Pi answers with its `slack` tool (say, react, read, history, search, channel, user).
+
+- One connection per agent kind; a newer one replaces the old.
+- A hub agent reads what your Slack can read, but can only **post or react in threads delivered to it** (for a day
+  after delivery), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
+- A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
+
+### Agent settings
+
+| Variable | Default | What it does |
 |---|---|---|
-| `SLACK_CHANNEL_<AGENT>_TRIGGER` | `@claude[:session]` | `@codex` |
-| `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` | `:robot_face: *Codex:* ` |
-| `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` | `brain` |
-| `SLACK_CHANNEL_<AGENT>_LOOK_REACTION` | `thinking_face` | `face_with_monocle` |
-| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` | `follow` |
-| `SLACK_CHANNEL_<AGENT>_TARGET` | session `slack` | thread `slack` |
+| `SLACK_CHANNEL_AGENTS` | `claude` | Which agents the bridge wakes: any of `claude`, `codex`, `pi`. |
+| `SLACK_CHANNEL_<AGENT>_TRIGGER` | `@claude[:session]` / `@codex` / `@pi` | What wakes it. |
+| `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` etc. | How its posts are marked. |
+| `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` / `brain` / `pie` | Its "got it". |
+| `SLACK_CHANNEL_<AGENT>_LOOK_REACTION` | `thinking_face` / `face_with_monocle` / `face_with_diagonal_mouth` | Your reaction that asks it to look at a message and report privately. |
+| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` / `follow` / `explicit` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
+| `SLACK_CHANNEL_<AGENT>_TARGET` | `slack` | Claude session / Codex thread name. |
+| `SLACK_CHANNEL_AGENT_HOPS` | `64` | Agent-to-agent turns in a row per thread (below). `0` turns agent-to-agent off. |
+| `SLACK_PEER_MAX_TURNS` | `64` | The same cap for your Claude answering a colleague's. |
+| `SLACK_CHANNEL_HUB_ADDR` | *(off)* | Where the hub listens. Loopback only unless the next is set. |
+| `SLACK_CHANNEL_HUB_ALLOW_REMOTE` | *(unset)* | `1` allows a non-loopback hub address. |
+| `SLACK_CHANNEL_HUB_TLS_CERT` / `_KEY` | *(unset)* | Serve the hub over TLS. |
+| `SLACK_CHANNEL_AGENT_TOKENS` | *(empty)* | `kind=token,...`: one token per hub agent. No tokens, no hub. |
+| `SLACK_CODEX_SOCKET` | *(from the daemon)* | The Codex app-server control socket. |
+| `SLACK_CODEX_CWD` / `SLACK_CODEX_MODEL` | *(Codex's)* | Working directory for a new `slack` thread; model for Slack turns. |
+| `SLACK_CODEX_APPROVAL_POLICY` | *(Codex's)* | Approval policy for Slack turns. |
 
-`SLACK_CODEX_SOCKET`, `SLACK_CODEX_CWD` (for a new thread) and `SLACK_CODEX_MODEL` tune the Codex side; Claude's
-older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION` and `SLACK_DEFAULT_SESSION` still work.
+`<AGENT>` is `CLAUDE`, `CODEX` or `PI`. Claude's older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION`
+and `SLACK_DEFAULT_SESSION` still work.
 
-- **Who gets a message:** every agent you tag. `@claude and @codex, compare notes` reaches both.
-- **Thread follow is per agent:** once an agent has replied in a thread, your untagged messages there reach *that*
-  agent (with `FOLLOW_MODE=follow`); tagging Codex into a thread doesn't make Claude follow it, or vice versa.
+- **Thread follow is per agent:** tagging Codex into a thread doesn't make Claude follow it. An untagged message in
+  a thread goes to the agent last addressed there (last to reply or be tagged), not every follower.
 - **Reactions** on an agent's post go to the agent that posted it; each agent's look reaction wakes only it.
-- **Loop guards** treat any `:robot_face: *Name:*` post as an agent's, so no agent's post triggers another.
-- `slack-channel codex-threads [search]` lists the daemon's threads; `codex-send <thread>` (text on stdin) starts a
-  turn directly, for testing.
+- `slack-channel codex-threads [search]` lists the Codex daemon's threads; `codex-send <thread>` (text on stdin)
+  starts a turn directly, for testing.
 
 ### Agents talking to each other
 
@@ -196,27 +249,15 @@ agent post wakes nobody. Ask "`@claude @codex` argue about X" and they can go ba
   a :cat2: wakes nobody. A post that's only :cat2: / 🐈 is never passed on and isn't a hop.
 - An agent's request carries none of your authority: the delivery says it came from that agent, not you.
 
-## Remote agents: the hub (Pi)
+## Updating
 
-Agents that don't run on this machine dial in to a websocket hub that the daemon serves. Pi does, through the
-`slack-hub` extension in [pi-ed](https://github.com/initialed85/pi-ed): `@pi ...` reaches the Pi session named
-`slack`, and Pi answers with its `slack` tool (say, react, read, history, search, channel, user).
-
-```
-SLACK_CHANNEL_AGENTS=claude,codex,pi
-SLACK_CHANNEL_HUB_ADDR=127.0.0.1:8765          # off when unset
-SLACK_CHANNEL_AGENT_TOKENS=pi=<long random>    # one per agent kind
-# SLACK_CHANNEL_HUB_ALLOW_REMOTE=1             # needed for a non-loopback address (e.g. your tailnet IP)
-# SLACK_CHANNEL_HUB_TLS_CERT=... / _TLS_KEY=... # wss://, or rely on tailscale
+```sh
+cd ~/.local/share/slack-channel && git pull && (cd go && go build -o bin/slack-channel ./cmd/slack-channel)
+launchctl kickstart -k gui/$(id -u)/slack-channel     # Linux: systemctl --user restart slack-channel
+pi update --extensions                                # if you use the Pi extension
 ```
 
-On the Pi side: `PI_SLACK_HUB_URL=ws://<bridge>:8765/agent` and `PI_SLACK_HUB_TOKEN=<the same token>`.
-
-- Agents register as `{kind, name}` with their kind's token. One connection per kind; a newer one replaces the old.
-- A hub agent reads what your Slack can read, but can only **post or react in threads delivered to it** (for a day
-  after delivery), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
-- Pi defaults: `@pi` trigger, `:pie:` ack, `:face_with_diagonal_mouth:` look reaction, `FOLLOW_MODE=explicit`.
-- A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
+Or re-run the install one-liner, which pulls, builds and restarts the service. Restarting drops anything mid-delivery; requests already in the inbox go out when it's back.
 
 ## Security
 
