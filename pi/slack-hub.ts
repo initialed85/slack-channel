@@ -14,19 +14,46 @@
  * follows renames. The bridge only lets Pi post or react in threads it delivered to Pi, so this side need not police
  * that. How to reply travels with each request (the bridge appends it), not in the system prompt: AGENTS.md.
  */
+import { readFile, stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const REQUEST_TYPE = "slack-request";
 const CALL_TIMEOUT_MS = 120_000;
+/** The hub refuses anything bigger (hubupload.go maxHubUpload). */
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+  ".svg": "image/svg+xml", ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown",
+  ".json": "application/json", ".csv": "text/csv", ".html": "text/html", ".mp4": "video/mp4", ".zip": "application/zip",
+};
+
+/** Turns the tool's upload args (a local path) into the hub's: the file's bytes as base64, its name and MIME type. */
+export async function uploadArgs(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { path, filename, mime_type, ...rest } = args as { path?: string; filename?: string; mime_type?: string };
+  if (!path) throw new Error("upload needs path (a local file)");
+  const st = await stat(path);
+  if (!st.isFile()) throw new Error(`${path} isn't a file`);
+  if (st.size > MAX_UPLOAD_BYTES) throw new Error(`${path} is over ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`);
+  const name = filename || basename(path);
+  const mime = mime_type || MIME_BY_EXT[extname(name).toLowerCase()] || "application/octet-stream";
+  return { ...rest, filename: name, mime_type: mime, data: (await readFile(path)).toString("base64") };
+}
 
 const Params = Type.Object({
-  action: StringEnum(["say", "react", "read", "history", "search", "channel", "user"] as const, {
-    description: "say: reply in a thread. react: emoji on a message. read: a thread. history: a channel. search: messages. channel/user: look up ids",
+  action: StringEnum(["say", "upload", "react", "read", "history", "search", "channel", "user"] as const, {
+    description:
+      "say: reply in a thread. upload: attach a local file (image, PDF...) to a thread. react: emoji on a message. read: a thread. history: a channel. search: messages. channel/user: look up ids",
   }),
   channel: Type.Optional(Type.String({ description: "Channel id, #name or @user (their DM): say, react, read, history" })),
-  thread_ts: Type.Optional(Type.String({ description: "say: the thread to reply in" })),
+  thread_ts: Type.Optional(Type.String({ description: "say/upload: the thread to post in" })),
+  path: Type.Optional(Type.String({ description: "upload: local file to attach (max 20 MB)" })),
+  filename: Type.Optional(Type.String({ description: "upload: name to show (default: the file's)" })),
+  mime_type: Type.Optional(Type.String({ description: "upload: MIME type (default: from the extension)" })),
+  comment: Type.Optional(Type.String({ description: "upload: message to post with the file" })),
   ts: Type.Optional(Type.String({ description: "react: the message; read: the thread" })),
   text: Type.Optional(Type.String({ description: "say: the reply" })),
   emoji: Type.Optional(Type.String({ description: "react: emoji name, e.g. +1" })),
@@ -217,11 +244,19 @@ export default function (pi: ExtensionAPI) {
     name: "slack",
     label: "slack",
     description:
-      "Ed's Slack, through his slack-channel bridge: reply in a thread (posts as Ed, marked as Pi), react, read threads and channels, search, look up channel and user ids.",
-    promptSnippet: "Ed's Slack via his bridge: say/react/read/history/search/channel/user",
+      "Ed's Slack, through his slack-channel bridge: reply in a thread (posts as Ed, marked as Pi), attach files (images etc.) with action=upload, react, read threads and channels, search, look up channel and user ids. To share a file, always use action=upload: never put it on an outside file host (catbox, pastebins, imgur...), since those are public.",
+    promptSnippet: "Ed's Slack via his bridge: say/upload/react/read/history/search/channel/user",
     parameters: Params,
     async execute(_toolCallId, params) {
-      const { action, ...args } = params as { action: string } & Record<string, unknown>;
+      const { action, ...raw } = params as { action: string } & Record<string, unknown>;
+      let args = raw;
+      if (action === "upload") {
+        try {
+          args = await uploadArgs(raw);
+        } catch (e) {
+          return { content: [{ type: "text" as const, text: `error: ${(e as Error).message}` }], details: { action, ok: false } };
+        }
+      }
       const res = await hub.call(action, args);
       const text = res.error ? `error: ${res.error}` : (res.text ?? "");
       return { content: [{ type: "text" as const, text }], details: { action, ok: !res.error } };

@@ -196,10 +196,15 @@ Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub t
    ```
    The extension is inert in every other session, and when those two variables aren't set. `PI_SLACK_SESSION`
    changes the session name it looks for.
-4. `@pi ...` reaches it; Pi answers with its `slack` tool (say, react, read, history, search, channel, user).
+4. `@pi ...` reaches it; Pi answers with its `slack` tool (say, upload, react, read, history, search, channel, user).
+
+Pi shares files with `action=upload path=<local file>`: the extension sends the bytes, file name and MIME type over the
+hub (20 MB max) and the bridge posts them into the thread with Slack's own upload, so nothing goes via a public file
+host. In `say` (and an upload's comment), a plain `@dan's claude` becomes the real `<@U…>'s claude` mention other
+bridges listen for, when the name matches exactly one person.
 
 - One connection per agent kind; a newer one replaces the old.
-- A hub agent reads what your Slack can read, but can only **post or react in threads delivered to it** (for a day
+- A hub agent reads what your Slack can read, but can only **post, upload or react in threads delivered to it** (for a day
   after delivery), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
 - A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
 
