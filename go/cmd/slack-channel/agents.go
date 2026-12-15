@@ -36,6 +36,7 @@ type agent struct {
 var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }{
 	"claude": {"Claude", `(?i)(?:^|[\s(])@claude(?::([A-Za-z0-9._-]+))?\b`, "eyes", "thinking_face", "follow"},
 	"codex":  {"Codex", `(?i)(?:^|[\s(])@codex\b`, "brain", "face_with_monocle", "follow"},
+	"pi":     {"Pi", `(?i)(?:^|[\s(])@pi\b`, "pie", "face_with_diagonal_mouth", "explicit"}, // on the hub (hub.go)
 }
 
 func loadAgents() ([]*agent, error) {
@@ -62,7 +63,7 @@ func buildAgent(kind string) (*agent, error) {
 	{
 		d, ok := agentDefaults[kind]
 		if !ok {
-			return nil, fmt.Errorf("unknown agent %q (know claude, codex)", kind)
+			return nil, fmt.Errorf("unknown agent %q (know claude, codex, pi)", kind)
 		}
 		up := "SLACK_CHANNEL_" + strings.ToUpper(kind) + "_"
 		trigger, ack, look, target := d.trigger, d.ack, d.look, "slack"

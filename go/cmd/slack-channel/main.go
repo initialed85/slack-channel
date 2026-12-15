@@ -223,6 +223,9 @@ func main() {
 			os.Exit(0)
 		}
 		b.deliver = func(content string, meta map[string]string) { writeInbox(inboxDir, content, meta) }
+		if b.hub, err = startHub(b); err != nil {
+			logf("hub: %v (not started)", err)
+		}
 		go b.pumpInbox(inboxDir)
 		b.run()
 	default:
@@ -632,14 +635,12 @@ func runMCP(b *bridge, stateDir string) {
 	})
 	b.deliver = func(content string, meta map[string]string) {
 		if k := meta["agent"]; k != "" && k != "claude" {
-			self, _ := os.Executable()
-			body := content + replyHowTo(self, b.ownerName, meta)
 			// the message is already marked seen, so a failure here must not drop it: retry until it goes, or
 			// until it's as stale as an undelivered inbox file would be
 			go func() {
 				start, wait := time.Now(), 10*time.Second
 				for {
-					err := b.deliverAgent(k, body, meta)
+					err := b.deliverAgent(k, meta["ts"]+"-"+k, content, meta)
 					if err == nil {
 						return
 					}

@@ -29,6 +29,7 @@ type bridge struct {
 	ackText       string
 	ackReaction   string   // emoji put on your message once a session has it
 	agents        []*agent // who can be woken, and how each looks in Slack (agents.go)
+	hub           *hub     // remote agents (hub.go); nil when off
 	ownerName     string   // your display name, from Slack
 
 	// Claude-to-Claude: colleagues' Claudes post as them, prefixed with replyPrefix, addressing "<@you>'s claude".
