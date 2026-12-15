@@ -38,6 +38,13 @@ var logger *log.Logger
 
 func logf(format string, args ...any) { logger.Printf(format, args...) }
 
+func envIntDef(k string, def int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(k))); err == nil {
+		return n
+	}
+	return def
+}
+
 func envDuration(k string, def time.Duration) time.Duration {
 	v := os.Getenv(k)
 	if v == "" {
@@ -175,6 +182,9 @@ func main() {
 		lookReaction: env("SLACK_LOOK_REACTION", "thinking_face"),
 		lookChannel:  env("SLACK_LOOK_CHANNEL", ""),
 		lookThread:   env("SLACK_LOOK_THREAD", ""),
+		// an agent's post that @-tags another agent reaches it, up to this many in a row per thread; 0 turns it off
+		agentHops: envIntDef("SLACK_CHANNEL_AGENT_HOPS", 64),
+		hops:      newHopLog(),
 	}
 	b.seenLog.load(b)
 	if b.agents, err = loadAgents(); err != nil {
@@ -212,7 +222,7 @@ func main() {
 			b.delegates[id] = true
 		}
 	}
-	b.peerMaxTurns, _ = strconv.Atoi(env("SLACK_PEER_MAX_TURNS", "6"))
+	b.peerMaxTurns, _ = strconv.Atoi(env("SLACK_PEER_MAX_TURNS", "64"))
 
 	switch mode {
 	case "mcp":
@@ -445,7 +455,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		}
 		comment := ""
 		if len(args) > 3 {
-			comment = as.prefix + b.defuse(args[3])
+			comment = as.prefix + b.defuseAs(as, args[3])
 		}
 		_, err = b.client().UploadFile(slack.UploadFileParameters{
 			File: args[2], FileSize: int(st.Size()), Filename: filepath.Base(args[2]),

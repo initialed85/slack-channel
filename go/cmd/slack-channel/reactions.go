@@ -26,6 +26,12 @@ type reactionBatcher struct {
 }
 
 func (b *bridge) onReaction(e *slack.ReactionAddedEvent) {
+	if e.Reaction == doneReaction {
+		return // an agent's "done": terminal, wakes nobody (not a look, not passed on as a reaction)
+	}
+	if e.Reaction == stopReaction && e.User == b.selfID && b.hops != nil && e.Item.Type == "message" {
+		b.hops.stop(e.Item.Channel+"/"+e.Item.Timestamp, b.agentHops) // kill switch for agents talking to each other
+	}
 	if a := b.lookAgent(e); a != nil {
 		go b.dispatchLook(a, e.Item.Channel, e.Item.Timestamp)
 		return
