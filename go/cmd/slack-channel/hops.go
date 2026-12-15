@@ -92,7 +92,16 @@ func (b *bridge) pauseNotice(channel, thread, ts string, turns int) {
 func (h *hopLog) take(key, post string, max int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := time.Now()
+	h.remember(key, post, time.Now())
+	if h.n[key] >= max {
+		return false
+	}
+	h.n[key]++
+	return true
+}
+
+// remember maps an agent post to its thread, so a stop reaction on it can find the thread. Caller holds h.mu.
+func (h *hopLog) remember(key, post string, now time.Time) {
 	for p, at := range h.seen {
 		if now.Sub(at) > 24*time.Hour {
 			delete(h.seen, p)
@@ -100,11 +109,13 @@ func (h *hopLog) take(key, post string, max int) bool {
 		}
 	}
 	h.posts[post], h.seen[post] = key, now
-	if h.n[key] >= max {
-		return false
-	}
-	h.n[key]++
-	return true
+}
+
+// note records any live agent post's thread, tagged or not.
+func (h *hopLog) note(key, post string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.remember(key, post, time.Now())
 }
 
 // stop uses up the hops of the thread that item (a thread root, or an agent post) belongs to.
@@ -144,6 +155,12 @@ func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 	if b.agentHops <= 0 || b.hops == nil || !b.hops.live(e.Timestamp, via) {
 		return
 	}
+	thread := e.ThreadTimestamp
+	if thread == "" {
+		thread = e.Timestamp
+	}
+	key := e.Channel + "/" + thread
+	b.hops.note(key, e.Channel+"/"+e.Timestamp) // so a stop reaction on any agent post stops its thread
 	if isDone(e.Text) {
 		return // "done": the end of an exchange, not a turn in it
 	}
@@ -161,11 +178,6 @@ func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 	if len(to) == 0 || !b.markSeen(e.Channel, e.Timestamp) {
 		return
 	}
-	thread := e.ThreadTimestamp
-	if thread == "" {
-		thread = e.Timestamp
-	}
-	key := e.Channel + "/" + thread
 	if !b.hops.take(key, e.Channel+"/"+e.Timestamp, b.agentHops) {
 		logf("agent hops: %s at its cap of %d in %s; not delivering (a human message resets it)", from.kind, b.agentHops, key)
 		b.pauseNotice(e.Channel, thread, e.Timestamp, b.agentHops)

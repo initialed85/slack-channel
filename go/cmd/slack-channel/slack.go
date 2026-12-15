@@ -248,7 +248,7 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	if e.SubType != "" && e.SubType != "file_share" {
 		return
 	}
-	if b.hops != nil && !isAgentPost(e.Text) {
+	if b.hops != nil && via == "rtm" && !isAgentPost(e.Text) { // live only: a sweep replay must not reset the cap
 		thread := e.ThreadTimestamp
 		if thread == "" {
 			thread = e.Timestamp

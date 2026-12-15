@@ -144,3 +144,12 @@ func TestDoneSignal(t *testing.T) {
 		t.Error("the hub footer should explain the done signal")
 	}
 }
+
+func TestStopOnUntaggedAgentPost(t *testing.T) {
+	h := newHopLog()
+	h.note("C1/1.0", "C1/1.3") // an untagged agent reply: no hop, but its thread is known
+	h.stop("C1/1.3", 64)
+	if h.take("C1/1.0", "C1/1.4", 64) {
+		t.Error("a stop reaction on an untagged agent post stops its thread")
+	}
+}
