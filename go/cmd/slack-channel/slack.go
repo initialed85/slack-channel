@@ -40,6 +40,7 @@ type bridge struct {
 	peerLast     map[string]time.Time
 	contextN     int
 	filesDir     string
+	stateDir     string // caches (channels.json, users.json) live here
 
 	// deliver hands a gathered request to whatever is consuming them (the MCP channel, or the inbox dir)
 	deliver func(content string, meta map[string]string)
@@ -573,9 +574,14 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 		slices.Reverse(msgs) // history is newest-first
 	}
 
+	return b.render(channel, msgs, threadTS == ""), nil
+}
+
+// render prints messages one per block, as read and history show them; attachments are downloaded.
+func (b *bridge) render(channel string, msgs []slack.Message, showThreads bool) string {
 	var sb strings.Builder
 	for _, m := range msgs {
-		when := slackTime(m.Timestamp).Format("Mon 15:04")
+		when := msgTime(m.Timestamp)
 		if os.Getenv("SLACK_CHANNEL_SHOW_TS") == "1" {
 			when += " " + m.Timestamp // so read/history output can feed edit/delete
 		}
@@ -584,7 +590,7 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 			who = m.Username // bots
 		}
 		fmt.Fprintf(&sb, "\n[%s] %s: %s\n", when, who, b.resolveMentions(m.Text))
-		if m.ReplyCount > 0 && threadTS == "" {
+		if m.ReplyCount > 0 && showThreads {
 			fmt.Fprintf(&sb, "  (thread with %d replies; read it with slack_read_thread channel=%s ts=%s)\n", m.ReplyCount, channel, m.Timestamp)
 		}
 		for _, f := range m.Files {
@@ -596,7 +602,16 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 			fmt.Fprintf(&sb, "  [attachment %q (%s) saved to %s]\n", f.Name, f.Mimetype, path)
 		}
 	}
-	return sb.String(), nil
+	return sb.String()
+}
+
+// msgTime is "Mon 15:04" for the last few days, with the date for anything older.
+func msgTime(ts string) string {
+	t := slackTime(ts)
+	if time.Since(t) < 6*24*time.Hour {
+		return t.Format("Mon 15:04")
+	}
+	return t.Format("Mon 2 Jan 2006 15:04")
 }
 
 func (b *bridge) download(f slack.File) (string, error) {
