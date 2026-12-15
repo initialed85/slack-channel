@@ -1,6 +1,9 @@
 package main
 
 import (
+	"io"
+	"log"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +119,24 @@ func TestReplyHowToCodex(t *testing.T) {
 	for _, want := range []string{"bin say --as codex C1 1.2", "marked as Codex", `"@codex ..."`, "bin upload --as codex C1 1.2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestInboxPerAgent(t *testing.T) {
+	dir := t.TempDir()
+	logger = log.New(io.Discard, "", 0)
+	for _, k := range []string{"claude", "codex"} {
+		writeInbox(dir, "hi "+k, map[string]string{"channel": "C1", "ts": "1.2", "agent": k})
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	if len(paths) != 2 {
+		t.Fatalf("both agents should get a file: %v", paths)
+	}
+	for _, p := range paths {
+		meta, body, err := readInbox(p)
+		if err != nil || body != "hi "+meta["agent"] {
+			t.Errorf("%s: %v %q %v", p, meta, body, err)
 		}
 	}
 }

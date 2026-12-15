@@ -236,6 +236,9 @@ func takeLock(stateDir string) bool {
 // writeInbox drops one request as a markdown file; the slack-inbox script picks these up.
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
+	if k := meta["agent"]; k != "" && k != "claude" {
+		name = fmt.Sprintf("%s-%s-%s.md", meta["ts"], meta["channel"], k) // one message can go to several agents
+	}
 	var sb strings.Builder
 	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "agent", "peer_name", "peer_id", "peer_kind", "delegate", "kind", "react_channel", "react_ts", "requester"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])

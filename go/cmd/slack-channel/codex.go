@@ -182,12 +182,45 @@ func sendToCodex(threadName, body string) error {
 	if err != nil {
 		return err
 	}
-	params := map[string]any{"threadId": id, "input": []any{map[string]any{"type": "text", "text": body}}}
+	input := []any{map[string]any{"type": "text", "text": body}}
+	// mid-turn already (Ed typing at it, or a previous Slack request): steer the running turn instead
+	if turn, err := c.activeTurn(ctx, id); err == nil && turn != "" {
+		if _, err := c.call(ctx, "turn/steer", map[string]any{"threadId": id, "expectedTurnId": turn, "input": input}); err == nil {
+			return nil
+		}
+		// the turn ended in between: start a new one
+	}
+	params := map[string]any{"threadId": id, "input": input}
 	if m := os.Getenv("SLACK_CODEX_MODEL"); m != "" {
 		params["model"] = m
 	}
 	_, err = c.call(ctx, "turn/start", params)
 	return err
+}
+
+// activeTurn returns the id of the thread's in-progress turn, or "".
+func (c *codexClient) activeTurn(ctx context.Context, threadID string) (string, error) {
+	raw, err := c.call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Thread struct {
+			Turns []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"turns"`
+		} `json:"thread"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	for i := len(res.Thread.Turns) - 1; i >= 0; i-- {
+		if res.Thread.Turns[i].Status == "inProgress" {
+			return res.Thread.Turns[i].ID, nil
+		}
+	}
+	return "", nil
 }
 
 func truncate(s string, n int) string {
