@@ -122,9 +122,10 @@ slack-channel edit  <channel> <ts>          # replace a message you sent with th
 slack-channel delete <channel> <ts>         # delete a message you sent
 slack-channel react <channel> <ts> <emoji>
 slack-channel read  <channel> <ts> [limit]
-slack-channel history <channel> [limit] [--before X] [--after X] [--all]
+slack-channel history <channel> [limit] [--before X] [--after X] [--all] [--files]
                                             # oldest first, paging as far back as needed; X is a ts, 2026-12-01[T15:04],
-                                            # today, yesterday, or an age (36h, 7d, 2w). Only --after: the first messages after X
+                                            # today, yesterday, or an age (36h, 7d, 2w). Only --after: the first messages after X.
+                                            # Attachments are listed, not downloaded, unless --files
 slack-channel channel <name>                # conversation id for a name (public, private, group DMs; cached a day)
 slack-channel user <name|@handle|email>     # user id, handle, display and real name (fuzzy; cached a day)
 slack-channel search <query> [--in #channel] [--from @user] [--after X] [--before X] [--limit n]

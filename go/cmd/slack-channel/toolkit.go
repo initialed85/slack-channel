@@ -78,6 +78,7 @@ type historyOpts struct {
 	after  string // ts, exclusive lower bound ("" = none)
 	before string // ts, exclusive upper bound ("" = now)
 	all    bool   // everything in range (capped at maxHistory)
+	files  bool   // download attachments (off: just list them, so --all on a busy channel doesn't pull GBs)
 }
 
 // history pages conversations.history until the limit or the range is met and returns messages oldest first.
@@ -134,6 +135,8 @@ func parseHistoryArgs(args []string, now time.Time) (historyOpts, error) {
 		switch flag {
 		case "--all", "-a":
 			o.all = true
+		case "--files":
+			o.files = true
 		case "--before", "--after", "--limit", "-n":
 			if !hasVal {
 				if i+1 >= len(args) {
@@ -162,7 +165,7 @@ func parseHistoryArgs(args []string, now time.Time) (historyOpts, error) {
 		default:
 			n, err := strconv.Atoi(a)
 			if err != nil {
-				return o, fmt.Errorf("unexpected argument %q (want [limit] [--before X] [--after X] [--all])", a)
+				return o, fmt.Errorf("unexpected argument %q (want [limit] [--before X] [--after X] [--all] [--files])", a)
 			}
 			o.limit = n
 		}

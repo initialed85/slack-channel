@@ -574,11 +574,12 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 		slices.Reverse(msgs) // history is newest-first
 	}
 
-	return b.render(channel, msgs, threadTS == ""), nil
+	return b.render(channel, msgs, threadTS == "", true), nil
 }
 
-// render prints messages one per block, as read and history show them; attachments are downloaded.
-func (b *bridge) render(channel string, msgs []slack.Message, showThreads bool) string {
+// render prints messages one per block, as read and history show them. Attachments are downloaded when download
+// is set (read, and requests relayed to an agent, which need to see the images); otherwise just listed.
+func (b *bridge) render(channel string, msgs []slack.Message, showThreads, download bool) string {
 	var sb strings.Builder
 	for _, m := range msgs {
 		when := msgTime(m.Timestamp)
@@ -594,6 +595,10 @@ func (b *bridge) render(channel string, msgs []slack.Message, showThreads bool) 
 			fmt.Fprintf(&sb, "  (thread with %d replies; read it with slack_read_thread channel=%s ts=%s)\n", m.ReplyCount, channel, m.Timestamp)
 		}
 		for _, f := range m.Files {
+			if !download {
+				fmt.Fprintf(&sb, "  [attachment %q (%s, %s, %d bytes): not downloaded; add --files / files=true]\n", f.Name, f.Mimetype, f.ID, f.Size)
+				continue
+			}
 			path, err := b.download(f)
 			if err != nil {
 				fmt.Fprintf(&sb, "  [attachment %q (%s): not downloaded: %v]\n", f.Name, f.Mimetype, err)

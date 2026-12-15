@@ -11,7 +11,7 @@
 //	slack-channel react <ch> <ts> <emoji>
 //	slack-channel read  <ch> <ts> [limit]         print a thread (attachments downloaded)
 //	slack-channel upload <ch> <thread_ts> <file> [comment]
-//	slack-channel history <ch> [limit] [--before ts|date|age] [--after ts|date|age] [--all]
+//	slack-channel history <ch> [limit] [--before ts|date|age] [--after ts|date|age] [--all] [--files]
 //	slack-channel channel <name>                  find a conversation id by name (#name works wherever <ch> does)
 //	slack-channel user <name|@handle|email>       find a user id (@handle works wherever a user id does)
 //	slack-channel search <query> [--in #ch] [--from @user] [--after date] [--before date] [--limit n]
@@ -337,7 +337,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Print(b.render(args[0], msgs, true))
+		fmt.Print(b.render(args[0], msgs, true, o.files))
 		return nil
 	}
 	ch, ts := args[0], args[1]
@@ -475,8 +475,9 @@ func runMCP(b *bridge, stateDir string) {
 			Name: "slack_history",
 			Description: "Read a channel's messages, oldest first, paging back as far as needed. channel is an id, #name, or @user (your DM). " +
 				"before/after take a Slack ts, a date (2026-12-01, 2026-12-01T15:04), today/yesterday, or an age (36h, 7d, 2w). " +
-				"With only after, you get the first messages after it; otherwise the latest. all=true takes everything in range.",
-			InputSchema: obj(map[string]any{"channel": str, "limit": num, "before": str, "after": str, "all": map[string]any{"type": "boolean"}}, "channel"),
+				"With only after, you get the first messages after it; otherwise the latest. all=true takes everything in range. " +
+				"Attachments are listed, not downloaded, unless files=true.",
+			InputSchema: obj(map[string]any{"channel": str, "limit": num, "before": str, "after": str, "all": map[string]any{"type": "boolean"}, "files": map[string]any{"type": "boolean"}}, "channel"),
 			handler: func(a map[string]any) (string, error) {
 				if err := connected(); err != nil {
 					return "", err
@@ -497,6 +498,9 @@ func runMCP(b *bridge, stateDir string) {
 				if v, _ := a["all"].(bool); v {
 					args = append(args, "--all")
 				}
+				if v, _ := a["files"].(bool); v {
+					args = append(args, "--files")
+				}
 				o, err := parseHistoryArgs(args, time.Now())
 				if err != nil {
 					return "", err
@@ -508,7 +512,7 @@ func runMCP(b *bridge, stateDir string) {
 				if len(msgs) == 0 {
 					return "(no messages in that range)", nil
 				}
-				return b.render(ch, msgs, true), nil
+				return b.render(ch, msgs, true, o.files), nil
 			},
 		},
 		{

@@ -37,7 +37,11 @@ func TestParseHistoryArgs(t *testing.T) {
 		t.Errorf("got %+v, %v", o, err)
 	}
 	o, err = parseHistoryArgs([]string{"--all"}, now)
-	if err != nil || !o.all || o.limit != 50 {
+	if err != nil || !o.all || o.limit != 50 || o.files {
+		t.Errorf("got %+v, %v", o, err)
+	}
+	o, err = parseHistoryArgs([]string{"--files"}, now)
+	if err != nil || !o.files {
 		t.Errorf("got %+v, %v", o, err)
 	}
 	if _, err := parseHistoryArgs([]string{"--before"}, now); err == nil {
