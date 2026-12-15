@@ -99,8 +99,13 @@ func (b *bridge) history(channel string, o historyOpts) (msgs []slack.Message, t
 			if err != nil {
 				return nil, false, err
 			}
+			if more && span > time.Minute {
+				// overfull: historyRange kept this window's newest, not its earliest. Narrow it and fetch again
+				span /= 8
+				continue
+			}
 			msgs = append(msgs, page...)
-			if more { // this window alone hit the cap
+			if more { // even a minute holds more than the cap allows
 				truncated = true
 				break
 			}
