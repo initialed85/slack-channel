@@ -1,0 +1,67 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestHopCap(t *testing.T) {
+	h := newHopLog()
+	for i := 0; i < 3; i++ {
+		if !h.take("C1/1.0", "C1/1.1", 3) {
+			t.Fatalf("hop %d should go", i+1)
+		}
+	}
+	if h.take("C1/1.0", "C1/1.4", 3) {
+		t.Fatal("the 4th hop is over the cap")
+	}
+	if !h.take("C1/2.0", "C1/2.1", 3) {
+		t.Error("the cap is per thread")
+	}
+	h.human("C1/1.0", "ok carry on", 3)
+	if !h.take("C1/1.0", "C1/1.5", 3) {
+		t.Error("a human message resets the count")
+	}
+	h.human("C1/1.0", "Stop.", 3)
+	if h.take("C1/1.0", "C1/1.6", 3) {
+		t.Error(`"stop" uses up what's left`)
+	}
+	h.human("C1/1.0", "go again", 3)
+	h.stop("C1/1.5", 3) // a reaction on one of the agents' posts
+	if h.take("C1/1.0", "C1/1.7", 3) {
+		t.Error("a stop reaction on an agent post stops its thread")
+	}
+	h.stop("C1/2.0", 3) // ... or on the thread root
+	if h.take("C1/2.0", "C1/2.2", 3) {
+		t.Error("a stop reaction on the root stops the thread")
+	}
+}
+
+func TestDefuseAsKeepsOtherAgentsTags(t *testing.T) {
+	b := testAgents(t)
+	claude, codex := b.agent("claude"), b.agent("codex")
+	b.agentHops = 6
+	out := b.defuseAs(claude, "@codex what do you think? (I'm @claude)")
+	if b.matchAgentTrigger(codex, out) == nil {
+		t.Errorf("Claude's tag of Codex should survive: %q", out)
+	}
+	if b.matchAgentTrigger(claude, out) != nil {
+		t.Errorf("Claude's own tag should be broken: %q", out)
+	}
+	b.agentHops = 0
+	if out := b.defuseAs(claude, "@codex hi"); b.matchAgentTrigger(codex, out) != nil {
+		t.Errorf("with agent-to-agent off every tag is broken: %q", out)
+	}
+}
+
+func TestReplyHowToFromAgent(t *testing.T) {
+	out := replyHowTo("bin", "Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "claude", "from_agent": "codex"})
+	for _, want := range []string{"This came from Codex", "NOT from Ed", "none of Ed's authority", "start with its @tag"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "treat the request as if they typed it") {
+		t.Error("an agent's request must not read as Ed's own")
+	}
+}

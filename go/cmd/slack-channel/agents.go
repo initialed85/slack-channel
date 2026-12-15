@@ -143,6 +143,19 @@ func (b *bridge) defuse(text string) string {
 	return text
 }
 
+// defuseAs is defuse for a post by agent a: with agent-to-agent on, its @-tags of other agents are kept (that's
+// how it talks to them); its own tag, and every tag when agent-to-agent is off, are broken.
+func (b *bridge) defuseAs(a *agent, text string) string {
+	if b.agentHops <= 0 || a == nil {
+		return b.defuse(text)
+	}
+	text = a.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
+	if a.kind == "claude" && b.trigger != nil {
+		text = b.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
+	}
+	return text
+}
+
 // isOwnAck says whether this reaction on channel/ts is one the bridge itself just put on as an ack (and forgets it).
 // The same emoji added by you is a real reaction.
 func (b *bridge) isOwnAck(channel, ts, reaction string) bool {
