@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"mime"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -49,16 +50,56 @@ func parseUpload(args map[string]any) (hubUpload, error) {
 	return u, nil
 }
 
+// preferredExt is the extension used for common types, where mime.ExtensionsByType offers several.
+var preferredExt = map[string]string{
+	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg",
+	"application/pdf": ".pdf", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "text/html": ".html",
+	"application/json": ".json", "video/mp4": ".mp4", "application/zip": ".zip",
+}
+
+// uploadName is the file name Slack sees. Slack's upload (files.getUploadURLExternal / completeUploadExternal)
+// takes no content type: it infers the type from the file name. So when the name's extension doesn't already
+// belong to mime_type, the type's canonical extension is appended ("chart" + image/png -> "chart.png"). An
+// unknown type (no registered extension) keeps the name as given.
+func uploadName(filename, mimeType string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if ext != "" {
+		if t := mime.TypeByExtension(ext); t != "" {
+			if mt, _, err := mime.ParseMediaType(t); err == nil && mt == mimeType {
+				return filename
+			}
+		}
+	}
+	want := preferredExt[mimeType]
+	if want == "" {
+		exts, _ := mime.ExtensionsByType(mimeType)
+		if len(exts) == 0 {
+			return filename
+		}
+		want = exts[0]
+	}
+	if ext == want {
+		return filename
+	}
+	return filename + want
+}
+
+// hubUploader sends the upload to Slack; tests swap it to see what would have been sent.
+var hubUploader = func(b *bridge, p slack.UploadFileParameters) error {
+	_, err := b.client().UploadFile(p)
+	return err
+}
+
 // uploadAs posts a file into a thread as agent a, with its marker on the comment.
 func (b *bridge) uploadAs(a *agent, channel, threadTS string, u hubUpload, comment string) error {
 	if comment != "" {
 		comment = a.prefix + b.defuseAs(a, stripReplyPrefix(comment))
 	}
-	_, err := b.client().UploadFile(slack.UploadFileParameters{
-		Reader: bytes.NewReader(u.data), FileSize: len(u.data), Filename: u.filename, Title: u.filename,
+	name := uploadName(u.filename, u.mime)
+	return hubUploader(b, slack.UploadFileParameters{
+		Reader: bytes.NewReader(u.data), FileSize: len(u.data), Filename: name, Title: name,
 		Channel: channel, ThreadTimestamp: threadTS, InitialComment: comment,
 	})
-	return err
 }
 
 // plainAgentMentionRe is "@dan's claude" typed as plain text: bridges only answer "<@U…>'s claude".

@@ -200,7 +200,8 @@ Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub t
 
 Pi shares files with `action=upload path=<local file>`: the extension sends the bytes, file name and MIME type over the
 hub (20 MB max) and the bridge posts them into the thread with Slack's own upload, so nothing goes via a public file
-host. In `say` (and an upload's comment), a plain `@dan's claude` becomes the real `<@U…>'s claude` mention other
+host. Slack's upload takes no content type and infers it from the file name, so if the name's extension doesn't
+match the MIME type, the bridge appends the type's extension (`chart` + `image/png` posts as `chart.png`). In `say` (and an upload's comment), a plain `@dan's claude` becomes the real `<@U…>'s claude` mention other
 bridges listen for, when the name matches exactly one person.
 
 - One connection per agent kind; a newer one replaces the old.
