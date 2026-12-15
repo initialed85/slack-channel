@@ -1,0 +1,19 @@
+{
+  "name": "slack-channel",
+  "version": "0.1.0",
+  "description": "Pi extension for the slack-channel bridge: @pi in Slack reaches the Pi session named \"slack\"",
+  "keywords": ["pi-package", "pi", "pi-extension"],
+  "type": "module",
+  "private": true,
+  "pi": {
+    "extensions": ["./pi/slack-hub.ts"]
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test pi/*.test.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

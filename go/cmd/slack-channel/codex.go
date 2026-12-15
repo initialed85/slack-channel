@@ -21,12 +21,72 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// codexSocket is the app-server control socket: SLACK_CODEX_SOCKET if set, else what `codex app-server daemon
+// start` last reported (it prints the daemon's socketPath), else the default under CODEX_HOME (~/.codex).
 func codexSocket() string {
 	if v := os.Getenv("SLACK_CODEX_SOCKET"); v != "" {
 		return v
 	}
+	if v, _ := codexReported.Load().(string); v != "" {
+		return v
+	}
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		h, _ := os.UserHomeDir()
+		home = filepath.Join(h, ".codex")
+	}
+	return filepath.Join(home, "app-server-control", "app-server-control.sock")
+}
+
+// codexBin finds the codex CLI: SLACK_CODEX_BIN, else PATH, else where its installers put it (a launchd service
+// gets a minimal PATH, without ~/.local/bin or Homebrew).
+func codexBin() string {
+	if v := os.Getenv("SLACK_CODEX_BIN"); v != "" {
+		return v
+	}
+	if p, err := exec.LookPath("codex"); err == nil {
+		return p
+	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".codex", "app-server-control", "app-server-control.sock")
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	for _, p := range []string{
+		filepath.Join(home, ".local", "bin", "codex"),
+		filepath.Join(codexHome, "packages", "standalone", "current", "bin", "codex"),
+		"/opt/homebrew/bin/codex",
+		"/usr/local/bin/codex",
+	} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return "codex"
+}
+
+var codexReported atomic.Value // the socketPath from the last `codex app-server daemon start`
+
+// ensureCodexDaemon starts the Codex app-server daemon if it isn't running (`daemon start` is idempotent: it
+// answers "alreadyRunning") and remembers the socket path it reports.
+func ensureCodexDaemon(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, codexBin(), "app-server", "daemon", "start").Output()
+	if err != nil {
+		return "", fmt.Errorf("codex app-server daemon start: %w", err)
+	}
+	// the JSON is the last line; anything before it is chatter
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var st struct {
+		Status     string `json:"status"`
+		SocketPath string `json:"socketPath"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &st); err != nil {
+		return "", fmt.Errorf("codex app-server daemon start: unexpected output %q", truncate(string(out), 200))
+	}
+	if st.SocketPath != "" {
+		codexReported.Store(st.SocketPath)
+	}
+	return st.Status, nil
 }
 
 type codexClient struct {
@@ -47,9 +107,11 @@ func dialCodex(ctx context.Context) (*codexClient, error) {
 	}
 	ws, _, err := d.DialContext(ctx, "ws://localhost/", http.Header{})
 	if err != nil {
-		if out, serr := exec.CommandContext(ctx, "codex", "app-server", "daemon", "start").CombinedOutput(); serr != nil {
-			return nil, fmt.Errorf("codex app-server at %s: %v (daemon start: %v: %s)", sock, err, serr, strings.TrimSpace(string(out)))
+		// dead socket: (re)start the daemon, which also tells us where its socket is now
+		if _, serr := ensureCodexDaemon(ctx); serr != nil {
+			return nil, fmt.Errorf("codex app-server at %s: %v (%v)", sock, err, serr)
 		}
+		sock = codexSocket()
 		if ws, _, err = d.DialContext(ctx, "ws://localhost/", http.Header{}); err != nil {
 			return nil, fmt.Errorf("codex app-server at %s: %w", sock, err)
 		}

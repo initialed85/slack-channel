@@ -233,6 +233,17 @@ func main() {
 			os.Exit(0)
 		}
 		b.deliver = func(content string, meta map[string]string) { writeInbox(inboxDir, content, meta) }
+		if b.agent("codex") != nil {
+			go func() { // Codex needs its app-server daemon; make sure it's up (idempotent)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if st, err := ensureCodexDaemon(ctx); err != nil {
+					logf("codex: %v (will retry on delivery)", err)
+				} else {
+					logf("codex: app-server daemon %s at %s", st, codexSocket())
+				}
+			}()
+		}
 		if b.hub, err = startHub(b); err != nil {
 			logf("hub: %v (not started)", err)
 		}
