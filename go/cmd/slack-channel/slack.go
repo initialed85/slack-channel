@@ -287,7 +287,7 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 		}
 	}
 	for _, h := range hits { // every target, before any dispatch starts, so an edit right away reaches them all
-		b.rememberDelivered(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, h.target)
+		b.rememberDelivered(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, editTarget(h.a.kind, h.target))
 	}
 	for _, h := range hits {
 		logf("triggered %s in %s at %s (via %s, follow-up %v)", h.a.kind, e.Channel, e.Timestamp, via, followUp)
