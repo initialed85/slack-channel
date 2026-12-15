@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,10 +21,21 @@ type hopLog struct {
 	n     map[string]int       // "ch/thread" -> agent-to-agent deliveries since the last human message
 	posts map[string]string    // "ch/ts" of an agent post -> "ch/thread", so a reaction on it can stop the thread
 	seen  map[string]time.Time // when posts entries were added, for pruning
+	since time.Time            // only posts made after this (the daemon's start) count
 }
 
 func newHopLog() *hopLog {
-	return &hopLog{n: map[string]int{}, posts: map[string]string{}, seen: map[string]time.Time{}}
+	return &hopLog{n: map[string]int{}, posts: map[string]string{}, seen: map[string]time.Time{}, since: time.Now()}
+}
+
+// live says whether an agent post should be passed on: seen on the socket as it happened, and made since this
+// daemon started. The sweep and edits replay history, and an old post must never start a new exchange.
+func (h *hopLog) live(ts, via string) bool {
+	if via != "rtm" {
+		return false
+	}
+	sec, err := strconv.ParseFloat(ts, 64)
+	return err == nil && time.Unix(int64(sec), 0).After(h.since.Add(-time.Second))
 }
 
 // human resets the thread's hops, or uses them all up when the message is a stop.
@@ -73,7 +85,7 @@ func isStop(text string) bool {
 
 // onAgentPost routes an agent's post to the other agents it @-tags. Untagged agent posts wake nobody.
 func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
-	if b.agentHops <= 0 || b.hops == nil {
+	if b.agentHops <= 0 || b.hops == nil || !b.hops.live(e.Timestamp, via) {
 		return
 	}
 	from := b.postedBy(e.Text)

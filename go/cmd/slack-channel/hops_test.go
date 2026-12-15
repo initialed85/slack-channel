@@ -1,7 +1,9 @@
 package main
 
 import (
+	"strconv"
 	"strings"
+	"time"
 	"testing"
 )
 
@@ -72,5 +74,17 @@ func TestHubHowToFromAgent(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestHopsOnlyLivePosts(t *testing.T) {
+	h := newHopLog()
+	now := strconv.FormatFloat(float64(time.Now().Unix())+0.5, 'f', 6, 64)
+	old := strconv.FormatFloat(float64(time.Now().Add(-time.Hour).Unix()), 'f', 6, 64)
+	if !h.live(now, "rtm") {
+		t.Error("a new post on the socket is live")
+	}
+	if h.live(now, "sweep") || h.live(now, "rtm edit") || h.live(old, "rtm") {
+		t.Error("the sweep, edits and posts from before the start must never start an exchange")
 	}
 }
