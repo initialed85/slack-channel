@@ -1,8 +1,6 @@
 package main
 
 import (
-	"io"
-	"log"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,7 +9,7 @@ import (
 )
 
 func testBridge() *bridge {
-	logger = log.New(io.Discard, "", 0)
+	quietLogs()
 	return &bridge{
 		selfID:  "UME",
 		trigger: regexp.MustCompile(`(?i)(?:^|[\s(])@claude(?::([A-Za-z0-9._-]+))?\b`),

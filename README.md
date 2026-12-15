@@ -180,6 +180,28 @@ older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION` and `SLACK_DE
 - `slack-channel codex-threads [search]` lists the daemon's threads; `codex-send <thread>` (text on stdin) starts a
   turn directly, for testing.
 
+## Remote agents: the hub (Pi)
+
+Agents that don't run on this machine dial in to a websocket hub that the daemon serves. Pi does, through the
+`slack-hub` extension in [pi-ed](https://github.com/initialed85/pi-ed): `@pi ...` reaches the Pi session named
+`slack`, and Pi answers with its `slack` tool (say, react, read, history, search, channel, user).
+
+```
+SLACK_CHANNEL_AGENTS=claude,codex,pi
+SLACK_CHANNEL_HUB_ADDR=127.0.0.1:8765          # off when unset
+SLACK_CHANNEL_AGENT_TOKENS=pi=<long random>    # one per agent kind
+# SLACK_CHANNEL_HUB_ALLOW_REMOTE=1             # needed for a non-loopback address (e.g. your tailnet IP)
+# SLACK_CHANNEL_HUB_TLS_CERT=... / _TLS_KEY=... # wss://, or rely on tailscale
+```
+
+On the Pi side: `PI_SLACK_HUB_URL=ws://<bridge>:8765/agent` and `PI_SLACK_HUB_TOKEN=<the same token>`.
+
+- Agents register as `{kind, name}` with their kind's token. One connection per kind; a newer one replaces the old.
+- A hub agent reads what your Slack can read, but can only **post or react in threads delivered to it** (for a day
+  after delivery), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
+- Pi defaults: `@pi` trigger, `:pie:` ack, `:face_with_diagonal_mouth:` look reaction, `FOLLOW_MODE=explicit`.
+- A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
+
 ## Security
 
 - **It posts as you.** There is no separate bot identity. Anything it sends is indistinguishable from

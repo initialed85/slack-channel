@@ -39,8 +39,7 @@ func (b *bridge) pumpInbox(dir string) {
 
 			if k := meta["agent"]; k != "" && k != "claude" {
 				// Codex: a new turn on its named thread in the app-server daemon
-				body += replyHowTo(self, b.ownerName, meta)
-				if err := b.deliverAgent(k, body, meta); err != nil {
+				if err := b.deliverAgent(k, name, body, meta); err != nil {
 					if !warned[name] {
 						warned[name] = true
 						logf("deliver %s to %s/%s: %v (will retry)", name, k, meta["target"], err)
@@ -109,12 +108,14 @@ func threadOf(meta map[string]string) string {
 	return meta["ts"]
 }
 
-// deliverAgent hands a request to a non-Claude agent.
-func (b *bridge) deliverAgent(kind, body string, meta map[string]string) error {
-	target := meta["target"]
+// deliverAgent hands a request to a non-Claude agent, with the reply instructions that suit it.
+func (b *bridge) deliverAgent(kind, id, body string, meta map[string]string) error {
 	switch kind {
 	case "codex":
-		return sendToCodex(target, body, func(what string) { b.approvalNotice(kind, meta, what) })
+		self, _ := os.Executable()
+		return sendToCodex(meta["target"], body+replyHowTo(self, b.ownerName, meta), func(what string) { b.approvalNotice(kind, meta, what) })
+	case "pi":
+		return b.hub.deliver(kind, id, body+hubHowTo(b.ownerName, meta), meta)
 	}
 	return fmt.Errorf("no delivery for agent %q", kind)
 }
