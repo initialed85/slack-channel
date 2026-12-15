@@ -318,12 +318,9 @@ func runCLI(b *bridge, cmd string, args []string) error {
 	as := b.agent("claude")
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--as" && i+1 < len(args) && (cmd == "say" || cmd == "edit" || cmd == "upload") {
-			// any known agent can post, configured to be woken or not (its settings from env, else defaults)
-			if as = b.agent(args[i+1]); as == nil {
-				var err error
-				if as, err = buildAgent(strings.ToLower(args[i+1])); err != nil {
-					return fmt.Errorf("--as %s: %w", args[i+1], err)
-				}
+			// only a configured agent: the loop guards and defusing only know about those
+			if as = b.agent(strings.ToLower(args[i+1])); as == nil {
+				return fmt.Errorf("--as %s: not in SLACK_CHANNEL_AGENTS (the install's .env)", args[i+1])
 			}
 			args = append(args[:i:i], args[i+2:]...)
 			break

@@ -131,6 +131,7 @@ func (c *codexClient) answerServer(m codexMsg) {
 		_ = c.ws.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32601, "message": "the Slack bridge can't answer " + m.Method}})
 		return
 	}
+	_ = c.ws.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	_ = c.ws.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": decision})
 	logf("codex: declined %s (approvals can't come from Slack)", m.Method)
 	if c.onApproval != nil {
@@ -175,7 +176,7 @@ func approvalWhat(method string, params json.RawMessage) string {
 // watch keeps reading until the thread's turn completes (or the deadline), answering Codex's requests meanwhile.
 func (c *codexClient) watch(threadID string, until time.Time) {
 	_ = c.ws.SetReadDeadline(until)
-	_ = c.ws.SetWriteDeadline(until)
+	_ = c.ws.SetWriteDeadline(time.Time{}) // each answer sets its own
 	for {
 		var m codexMsg
 		if err := c.ws.ReadJSON(&m); err != nil {
@@ -262,8 +263,10 @@ func (c *codexClient) slackThread(ctx context.Context, name string) (string, err
 	return res.Thread.ID, nil
 }
 
-// codexWatchFor is how long the bridge stays on a turn it started, to answer approval requests.
-const codexWatchFor = 30 * time.Minute
+// codexWatchFor bounds how long the bridge stays on a turn it started, answering approval requests: until the turn
+// completes, which for a long unattended run can be hours. The bound only stops a turn that never reports
+// completion from holding a connection for ever; the connection also ends when the daemon or the bridge does.
+const codexWatchFor = 24 * time.Hour
 
 // sendToCodex starts a turn with body on the named thread. The bridge stays connected until the turn completes, to
 // decline any approval it asks for and report it through onApproval (nil: just decline).

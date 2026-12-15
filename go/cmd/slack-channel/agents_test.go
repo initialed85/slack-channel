@@ -144,12 +144,10 @@ func TestInboxPerAgent(t *testing.T) {
 func TestLastAddressedWins(t *testing.T) {
 	b := testAgents(t)
 	b.engaged.touch(engagedKey("claude", "C1", "1.1"))
-	time.Sleep(1100 * time.Millisecond) // the follow log has one-second resolution
 	b.engaged.touch(engagedKey("codex", "C1", "1.1"))
 	if a := b.lastAddressed("C1", "1.1", "so what now?"); a == nil || a.kind != "codex" {
 		t.Fatalf("codex was addressed last: %+v", a)
 	}
-	time.Sleep(1100 * time.Millisecond)
 	b.engaged.touch(engagedKey("claude", "C1", "1.1"))
 	if a := b.lastAddressed("C1", "1.1", "and you?"); a == nil || a.kind != "claude" {
 		t.Fatalf("claude was addressed last: %+v", a)

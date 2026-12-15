@@ -48,7 +48,8 @@ func (l *engagedLog) touch(key string) {
 		return
 	}
 	defer f.Close()
-	_, _ = fmt.Fprintf(f, "%s\t%d\n", key, time.Now().Unix())
+	// nanoseconds: two agents replying in the same second must still have an order (lastAddressed)
+	_, _ = fmt.Fprintf(f, "%s\t%d\n", key, time.Now().UnixNano())
 }
 
 // lastReply returns when Claude last replied in channel/threadTS (zero if never), trimming the file as it goes.
@@ -72,8 +73,14 @@ func (l *engagedLog) lastReply(key string) time.Time {
 		if !ok || k != key {
 			continue
 		}
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil && time.Unix(n, 0).After(last) {
-			last = time.Unix(n, 0)
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			t := time.Unix(0, n)
+			if n < 1e12 { // written before nanoseconds: seconds
+				t = time.Unix(n, 0)
+			}
+			if t.After(last) {
+				last = t
+			}
 		}
 	}
 	f.Close()
