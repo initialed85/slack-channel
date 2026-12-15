@@ -185,8 +185,11 @@ older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION` and `SLACK_DE
 An agent's post that @-tags another agent (`@codex what do you think?`) is delivered to that agent; an untagged
 agent post wakes nobody. Ask "`@claude @codex` argue about X" and they can go back and forth, within limits:
 
-- `SLACK_CHANNEL_AGENT_HOPS` (default 8; 0 turns this off) caps consecutive agent-to-agent hops per thread. At the
-  cap the bridge reacts :octagonal_sign: on the post it didn't pass on.
+- `SLACK_CHANNEL_AGENT_HOPS` (default 64; 0 turns this off) caps consecutive agent-to-agent hops per thread. It is
+  aligned with `SLACK_PEER_MAX_TURNS` (also 64), the cap on your Claude answering a colleague's: both count bot
+  turns in a row in one thread, both reset when a person posts there, and long enough for two Claudes to work a
+  problem overnight. At either cap the bridge reacts :octagonal_sign: on the post it didn't pass on and says once in
+  the thread "paused after 64 bot turns; reply to continue".
 - Any human message in the thread resets the count. Reply `stop`, or react :octagonal_sign: on the thread root or
   an agent's post, to use up what's left.
 - An agent's request carries none of your authority: the delivery says it came from that agent, not you.

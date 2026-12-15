@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,10 +24,11 @@ type hopLog struct {
 	posts map[string]string    // "ch/ts" of an agent post -> "ch/thread", so a reaction on it can stop the thread
 	seen  map[string]time.Time // when posts entries were added, for pruning
 	since time.Time            // only posts made after this (the daemon's start) count
+	noted map[string]bool      // threads already told they're paused, until a human speaks
 }
 
 func newHopLog() *hopLog {
-	return &hopLog{n: map[string]int{}, posts: map[string]string{}, seen: map[string]time.Time{}, since: time.Now()}
+	return &hopLog{n: map[string]int{}, posts: map[string]string{}, seen: map[string]time.Time{}, since: time.Now(), noted: map[string]bool{}}
 }
 
 // live says whether an agent post should be passed on: seen on the socket as it happened, and made since this
@@ -43,11 +45,38 @@ func (h *hopLog) live(ts, via string) bool {
 func (h *hopLog) human(key, text string, max int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	delete(h.noted, key)
 	if isStop(text) {
 		h.n[key] = max
 		return
 	}
 	delete(h.n, key)
+}
+
+// noteOnce says whether the thread still needs telling it's paused (once per pause).
+func (h *hopLog) noteOnce(key string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.noted[key] {
+		return false
+	}
+	h.noted[key] = true
+	return true
+}
+
+// pauseNotice marks the post that wasn't passed on, and says once in the thread why the bots stopped.
+func (b *bridge) pauseNotice(channel, thread, ts string, turns int) {
+	api := b.client()
+	if api == nil {
+		return
+	}
+	_ = api.AddReaction(stopReaction, slack.NewRefToMessage(channel, ts))
+	if b.hops != nil && !b.hops.noteOnce(channel+"/"+thread) {
+		return
+	}
+	if err := b.say(channel, thread, fmt.Sprintf("paused after %d bot turns; reply to continue", turns)); err != nil {
+		logf("pause notice: %v", err)
+	}
 }
 
 // take counts one hop for the thread if any are left, and remembers which thread post belongs to.
@@ -127,9 +156,7 @@ func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 	key := e.Channel + "/" + thread
 	if !b.hops.take(key, e.Channel+"/"+e.Timestamp, b.agentHops) {
 		logf("agent hops: %s at its cap of %d in %s; not delivering (a human message resets it)", from.kind, b.agentHops, key)
-		if api := b.client(); api != nil {
-			_ = api.AddReaction(stopReaction, slack.NewRefToMessage(e.Channel, e.Timestamp))
-		}
+		b.pauseNotice(e.Channel, thread, e.Timestamp, b.agentHops)
 		return
 	}
 	for _, a := range to {

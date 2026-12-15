@@ -116,3 +116,14 @@ func TestCodeIsNotATag(t *testing.T) {
 		t.Error("a plain tag still is")
 	}
 }
+
+func TestPauseNoticeOncePerPause(t *testing.T) {
+	h := newHopLog()
+	if !h.noteOnce("C1/1.0") || h.noteOnce("C1/1.0") {
+		t.Fatal("tell the thread once per pause")
+	}
+	h.human("C1/1.0", "carry on", 64)
+	if !h.noteOnce("C1/1.0") {
+		t.Error("after a human speaks, the next pause is told again")
+	}
+}

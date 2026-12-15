@@ -422,7 +422,7 @@ func (b *bridge) dispatchPeer(channel, ts, threadTS, peerID, text, kind string) 
 		}
 		if run > b.peerMaxTurns {
 			logf("peer: %d Claude messages in a row in %s/%s, not answering (a human needs to chime in)", run, channel, thread)
-			_ = api.AddReaction("octagonal_sign", slack.NewRefToMessage(channel, ts))
+			b.pauseNotice(channel, thread, ts, b.peerMaxTurns)
 			return
 		}
 	}
