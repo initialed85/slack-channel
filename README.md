@@ -212,7 +212,7 @@ Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub t
 | `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` etc. | How its posts are marked. |
 | `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` / `brain` / `pie` | Its "got it". |
 | `SLACK_CHANNEL_<AGENT>_LOOK_REACTION` | `thinking_face` / `face_with_monocle` / `face_with_diagonal_mouth` | Your reaction that asks it to look at a message and report privately. |
-| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` / `follow` / `explicit` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
+| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
 | `SLACK_CHANNEL_<AGENT>_TARGET` | `slack` | Claude session / Codex thread name. |
 | `SLACK_CHANNEL_AGENT_HOPS` | `64` | Agent-to-agent turns in a row per thread (below). `0` turns agent-to-agent off. |
 | `SLACK_PEER_MAX_TURNS` | `64` | The same cap for your Claude answering a colleague's. |
