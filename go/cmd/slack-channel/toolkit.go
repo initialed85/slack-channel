@@ -186,13 +186,14 @@ type lookupCache[T any] struct {
 	Items   []T       `json:"items"`
 }
 
-func loadCache[T any](path string) ([]T, bool) {
+// loadCache reads a cached list no older than maxAge (0: any age, for falling back when Slack can't be reached).
+func loadCache[T any](path string, maxAge time.Duration) ([]T, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
 	var c lookupCache[T]
-	if json.Unmarshal(raw, &c) != nil || time.Since(c.Fetched) > lookupTTL {
+	if json.Unmarshal(raw, &c) != nil || (maxAge > 0 && time.Since(c.Fetched) > maxAge) {
 		return nil, false
 	}
 	return c.Items, true
@@ -211,10 +212,23 @@ func saveCache[T any](path string, items []T) {
 func (b *bridge) channels(refresh bool) ([]channelEntry, error) {
 	path := filepath.Join(b.stateDir, "channels.json")
 	if !refresh {
-		if c, ok := loadCache[channelEntry](path); ok {
+		if c, ok := loadCache[channelEntry](path, lookupTTL); ok {
 			return c, nil
 		}
 	}
+	out, err := b.fetchChannels()
+	if err != nil {
+		if c, ok := loadCache[channelEntry](path, 0); ok {
+			logf("channel list: %v; using the cached copy", err)
+			return c, nil
+		}
+		return nil, err
+	}
+	saveCache(path, out)
+	return out, nil
+}
+
+func (b *bridge) fetchChannels() ([]channelEntry, error) {
 	api := b.client()
 	seen := map[string]bool{}
 	var out []channelEntry
@@ -271,7 +285,6 @@ func (b *bridge) channels(refresh bool) ([]channelEntry, error) {
 			break
 		}
 	}
-	saveCache(path, out)
 	return out, nil
 }
 
@@ -290,7 +303,7 @@ func (b *bridge) findChannels(name string) ([]channelEntry, error) {
 		return rankChannels(all, q), nil
 	}
 	hits, err := try(false)
-	if err == nil && (len(hits) == 0 || hits[0].Name != q) {
+	if err == nil && len(hits) == 0 {
 		hits, err = try(true) // new channel since the cache was written?
 	}
 	return hits, err
@@ -335,7 +348,8 @@ func rankChannels(all []channelEntry, q string) []channelEntry {
 var convIDRe = regexp.MustCompile(`^[CDG][A-Z0-9]{6,}$`)
 var userIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
 
-// resolveChannel accepts a conversation id, "#name" (or a bare name), a user id or "@user" (your DM with them).
+// resolveChannel accepts a conversation id, "#name", a user id or "@user" (your DM with them), or a bare name:
+// an exact channel name wins over an exact user name or email, then a lone fuzzy match of either.
 func (b *bridge) resolveChannel(arg string) (string, error) {
 	arg = strings.TrimSpace(arg)
 	switch {
@@ -346,24 +360,81 @@ func (b *bridge) resolveChannel(arg string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		im, _, _, err := b.client().OpenConversation(&slack.OpenConversationParameters{Users: []string{uid}, ReturnIM: true})
-		if err != nil {
-			return "", fmt.Errorf("open DM with %s: %w", uid, err)
-		}
-		return im.ID, nil
+		return b.dmWith(uid)
 	}
+	// a bare name: an exact channel name, then an exact user (handle, display/real name, email: your DM),
+	// then a channel or user that's the only fuzzy match. "#name" is always a channel.
+	isChan := strings.HasPrefix(arg, "#")
+	name := strings.ToLower(strings.TrimPrefix(arg, "#"))
 	hits, err := b.findChannels(arg)
 	if err != nil {
 		return "", err
 	}
-	name := strings.ToLower(strings.TrimPrefix(arg, "#"))
+	if len(hits) > 0 && strings.ToLower(hits[0].Name) == name {
+		return hits[0].ID, nil
+	}
+	if !isChan {
+		users, err := b.findUsers(arg)
+		if err != nil {
+			return "", err
+		}
+		if u, ok := exactUser(users, arg); ok {
+			return b.dmWith(u.ID)
+		}
+		switch {
+		case len(hits) == 1 && len(users) == 0:
+			return hits[0].ID, nil
+		case len(hits) == 0 && len(users) == 1:
+			return b.dmWith(users[0].ID)
+		case len(hits) == 0 && len(users) == 0:
+			return "", fmt.Errorf("no channel or user matches %q", arg)
+		}
+		var names []string
+		if len(hits) > 0 {
+			names = append(names, channelNames(hits, 4))
+		}
+		for i, u := range users {
+			if i == 4 {
+				names = append(names, fmt.Sprintf("and %d more users", len(users)-4))
+				break
+			}
+			names = append(names, fmt.Sprintf("@%s (%s)", u.Handle, userLabel(u)))
+		}
+		return "", fmt.Errorf("%q is ambiguous: %s", arg, strings.Join(names, ", "))
+	}
 	if len(hits) == 0 {
 		return "", fmt.Errorf("no channel matches %q", arg)
 	}
-	if strings.ToLower(hits[0].Name) == name || len(hits) == 1 {
+	if len(hits) == 1 {
 		return hits[0].ID, nil
 	}
 	return "", fmt.Errorf("%q is ambiguous: %s", arg, channelNames(hits, 6))
+}
+
+func (b *bridge) dmWith(uid string) (string, error) {
+	im, _, _, err := b.client().OpenConversation(&slack.OpenConversationParameters{Users: []string{uid}, ReturnIM: true})
+	if err != nil {
+		return "", fmt.Errorf("open DM with %s: %w", uid, err)
+	}
+	return im.ID, nil
+}
+
+// exactUser picks the one active user whose handle, display name, real name or email is exactly q.
+func exactUser(users []userEntry, q string) (userEntry, bool) {
+	q = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(q), "@"))
+	var exact []userEntry
+	for _, u := range users {
+		for _, f := range []string{u.Handle, u.Display, u.RealName, u.Email} {
+			if f != "" && strings.ToLower(f) == q && !u.Deleted {
+				exact = append(exact, u)
+				break
+			}
+		}
+	}
+	if len(exact) == 1 {
+		return exact[0], true
+	}
+	return userEntry{}, false
 }
 
 func channelNames(cs []channelEntry, n int) string {
@@ -393,12 +464,16 @@ type userEntry struct {
 func (b *bridge) users(refresh bool) ([]userEntry, error) {
 	path := filepath.Join(b.stateDir, "users.json")
 	if !refresh {
-		if c, ok := loadCache[userEntry](path); ok {
+		if c, ok := loadCache[userEntry](path, lookupTTL); ok {
 			return c, nil
 		}
 	}
 	us, err := b.client().GetUsers(slack.GetUsersOptionLimit(1000))
 	if err != nil {
+		if c, ok := loadCache[userEntry](path, 0); ok {
+			logf("user list: %v; using the cached copy", err)
+			return c, nil
+		}
 		return nil, fmt.Errorf("users.list: %w", err)
 	}
 	out := make([]userEntry, 0, len(us))
@@ -623,17 +698,27 @@ func parseSearchArgs(args []string) (searchOpts, error) {
 	return o, nil
 }
 
-// searchDate turns a time argument into the YYYY-MM-DD that search's after:/before: want.
-func searchDate(s string, now time.Time) (string, error) {
-	ts, err := parseWhen(s, now)
-	if err != nil {
-		return "", err
+// searchDay widens a bound to the day modifier search understands. Slack's after:/before: exclude the day
+// named, so after: takes the day before and before: the day after; results are then cut to the exact ts.
+func searchDay(ts string, mod string, loc *time.Location) string {
+	t := slackTime(ts).In(loc)
+	if mod == "after" {
+		t = t.AddDate(0, 0, -1)
+	} else {
+		t = t.AddDate(0, 0, 1)
 	}
-	return slackTime(ts).In(now.Location()).Format("2006-01-02"), nil
+	return t.Format("2006-01-02")
 }
 
-// buildSearchQuery resolves --in/--from to ids and adds Slack's search modifiers.
-func (b *bridge) buildSearchQuery(o searchOpts, now time.Time) (string, error) {
+func tsLess(a, b string) bool {
+	x, _ := strconv.ParseFloat(a, 64)
+	y, _ := strconv.ParseFloat(b, 64)
+	return x < y
+}
+
+// buildSearchQuery resolves --in/--from to ids and adds Slack's search modifiers; it returns the exact
+// after/before bounds as ts ("" for none) for search to filter on.
+func (b *bridge) buildSearchQuery(o searchOpts, now time.Time) (query, afterTS, beforeTS string, err error) {
 	q := []string{}
 	if o.query != "" {
 		q = append(q, o.query)
@@ -641,36 +726,38 @@ func (b *bridge) buildSearchQuery(o searchOpts, now time.Time) (string, error) {
 	if o.in != "" {
 		id, err := b.resolveChannel(o.in)
 		if err != nil {
-			return "", err
+			return "", "", "", err
 		}
 		q = append(q, "in:<#"+id+">")
 	}
 	if o.from != "" {
 		id, err := b.resolveUser(o.from)
 		if err != nil {
-			return "", err
+			return "", "", "", err
 		}
 		q = append(q, "from:<@"+id+">")
 	}
-	for _, d := range []struct{ mod, val string }{{"after", o.after}, {"before", o.before}} {
-		if d.val == "" {
-			continue
+	if o.after != "" {
+		if afterTS, err = parseWhen(o.after, now); err != nil {
+			return "", "", "", err
 		}
-		day, err := searchDate(d.val, now)
-		if err != nil {
-			return "", err
+		q = append(q, "after:"+searchDay(afterTS, "after", now.Location()))
+	}
+	if o.before != "" {
+		if beforeTS, err = parseWhen(o.before, now); err != nil {
+			return "", "", "", err
 		}
-		q = append(q, d.mod+":"+day)
+		q = append(q, "before:"+searchDay(beforeTS, "before", now.Location()))
 	}
 	if len(q) == 0 {
-		return "", fmt.Errorf("nothing to search for")
+		return "", "", "", fmt.Errorf("nothing to search for")
 	}
-	return strings.Join(q, " "), nil
+	return strings.Join(q, " "), afterTS, beforeTS, nil
 }
 
 // search runs search.messages, newest first, paging until limit.
 func (b *bridge) search(o searchOpts) (string, error) {
-	query, err := b.buildSearchQuery(o, time.Now())
+	query, afterTS, beforeTS, err := b.buildSearchQuery(o, time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -689,10 +776,18 @@ func (b *bridge) search(o searchOpts) (string, error) {
 			return sb.String(), fmt.Errorf("search %q: %w", query, err)
 		}
 		if page == 1 {
-			fmt.Fprintf(&sb, "# %d matches for %s\n", res.Total, query)
+			fmt.Fprintf(&sb, "# up to %d matches for %s (cut to the exact --after/--before times)\n", res.Total, query)
 		}
+		done := false
 		for _, m := range res.Matches {
 			if got == limit {
+				break
+			}
+			if beforeTS != "" && !tsLess(m.Timestamp, beforeTS) {
+				continue
+			}
+			if afterTS != "" && !tsLess(afterTS, m.Timestamp) {
+				done = true // newest first: everything after this is older still
 				break
 			}
 			got++
@@ -707,7 +802,7 @@ func (b *bridge) search(o searchOpts) (string, error) {
 			fmt.Fprintf(&sb, "\n%s\n[%s] %s %s ts=%s %s: %s\n", m.Permalink, slackTime(m.Timestamp).Local().Format("Mon 2 Jan 2006 15:04"),
 				where, m.Channel.ID, m.Timestamp, who, b.resolveMentions(m.Text))
 		}
-		if len(res.Matches) == 0 || page >= res.Paging.Pages {
+		if done || len(res.Matches) == 0 || page >= res.Paging.Pages {
 			break
 		}
 	}

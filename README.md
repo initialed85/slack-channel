@@ -134,7 +134,11 @@ slack-channel claim <channel> <ts>          # take a piece of work (e.g. a CI Do
 slack-channel daemon                         # run the listener in the foreground
 ```
 
-Wherever a `<channel>` goes you can give an id, `#name`, or a user (`U…`, `@handle`, a name) for your DM with them.
+Wherever a `<channel>` goes you can give an id, `#name`, or a user (`U…`, `@handle`) for your DM with them. A bare
+name or email resolves in this order: an exact channel name, then an exact user (handle, display or real name, email),
+then whichever single channel or user it fuzzily matches; anything else is reported as ambiguous.
+Search's `--after`/`--before` take the same times as history and are exact (Slack only filters by day, so results
+are trimmed to the time you gave).
 The MCP server has the same as tools: `slack_history`, `slack_channel`, `slack_user`, `slack_search`, and its
 `channel` arguments take `#name` and `@user` too.
 

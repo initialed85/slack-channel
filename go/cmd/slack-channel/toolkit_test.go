@@ -89,3 +89,34 @@ func TestParseSearchArgs(t *testing.T) {
 		t.Errorf("got %+v, %v", o, err)
 	}
 }
+
+func TestSearchDay(t *testing.T) {
+	loc := time.FixedZone("AWST", 8*3600)
+	ts := toTS(time.Date(2026, 12, 14, 3, 13, 0, 0, loc))
+	// Slack's after:/before: exclude the named day, so widen by one and filter on the exact ts afterwards
+	if got := searchDay(ts, "after", loc); got != "2026-12-13" {
+		t.Errorf("after: %s", got)
+	}
+	if got := searchDay(ts, "before", loc); got != "2026-12-15" {
+		t.Errorf("before: %s", got)
+	}
+	if !tsLess("1797300000.000001", "1797300000.000002") || tsLess("1797300001.0", "1797300000.9") {
+		t.Error("tsLess")
+	}
+}
+
+func TestExactUser(t *testing.T) {
+	us := []userEntry{
+		{ID: "U1", Handle: "edward.beech", Display: "Edward", RealName: "Edward Beech", Email: "ed@example.com"},
+		{ID: "U2", Handle: "edwardo", RealName: "Edwardo X"},
+		{ID: "U3", Handle: "old", RealName: "Edward Beech", Deleted: true},
+	}
+	for _, q := range []string{"Edward Beech", "@edward.beech", "ED@example.com", "edward"} {
+		if u, ok := exactUser(us, q); !ok || u.ID != "U1" {
+			t.Errorf("%q: %+v %v", q, u, ok)
+		}
+	}
+	if _, ok := exactUser(us, "edw"); ok {
+		t.Error("a prefix isn't exact")
+	}
+}
