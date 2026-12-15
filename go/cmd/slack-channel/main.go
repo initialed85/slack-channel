@@ -11,6 +11,10 @@
 //	slack-channel react <ch> <ts> <emoji>
 //	slack-channel read  <ch> <ts> [limit]         print a thread (attachments downloaded)
 //	slack-channel upload <ch> <thread_ts> <file> [comment]
+//	slack-channel history <ch> [limit] [--before ts|date|age] [--after ts|date|age] [--all] [--files]
+//	slack-channel channel <name>                  find a conversation id by name (#name works wherever <ch> does)
+//	slack-channel user <name|@handle|email>       find a user id (@handle works wherever a user id does)
+//	slack-channel search <query> [--in #ch] [--from @user] [--after date] [--before date] [--limit n]
 package main
 
 import (
@@ -147,6 +151,7 @@ func main() {
 		peerLast:      map[string]time.Time{},
 		contextN:      contextN,
 		filesDir:      filesDir,
+		stateDir:      stateDir,
 		seenLog:       newSeenLog(stateDir),
 		sweepNow:      make(chan struct{}, 1),
 		engaged:       newEngagedLog(stateDir),
@@ -260,10 +265,11 @@ func detectWorkspace() string {
 }
 
 func runCLI(b *bridge, cmd string, args []string) error {
-	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0, "claim": 2}
+	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0, "claim": 2,
+		"channel": 1, "user": 1, "search": 1}
 	n, ok := need[cmd]
 	if !ok {
-		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, claim, or none for MCP)", cmd)
+		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, claim, channel, user, search, or none for MCP)", cmd)
 	}
 	if len(args) < n {
 		return fmt.Errorf("%s needs %d args", cmd, n)
@@ -271,13 +277,38 @@ func runCLI(b *bridge, cmd string, args []string) error {
 	if err := b.login(); err != nil {
 		return err
 	}
-	// a user id (U…/W…) means "my DM with them": resolve it, so read/history/edit/delete work on DMs too
-	if len(args) > 0 && len(args[0]) > 1 && (args[0][0] == 'U' || args[0][0] == 'W') && cmd != "say" {
-		im, _, _, err := b.client().OpenConversation(&slack.OpenConversationParameters{Users: []string{args[0]}, ReturnIM: true})
-		if err != nil {
-			return fmt.Errorf("open DM with %s: %w", args[0], err)
+	switch cmd {
+	case "channel":
+		hits, err := b.findChannels(strings.Join(args, " "))
+		if err == nil && len(hits) == 0 {
+			err = fmt.Errorf("no channel matches %q", strings.Join(args, " "))
 		}
-		args[0] = im.ID
+		fmt.Print(formatChannels(hits, 20))
+		return err
+	case "user":
+		hits, err := b.findUsers(strings.Join(args, " "))
+		if err == nil && len(hits) == 0 {
+			err = fmt.Errorf("no user matches %q", strings.Join(args, " "))
+		}
+		fmt.Print(formatUsers(hits, 20))
+		return err
+	case "search":
+		o, err := parseSearchArgs(args)
+		if err != nil {
+			return err
+		}
+		out, err := b.search(o)
+		fmt.Print(out)
+		return err
+	}
+	// the conversation can be an id, "#name", or a user ("U…", "@handle", a name): their DM with you.
+	// say keeps a bare user id as is (Slack posts that to the DM itself).
+	if len(args) > 0 && !(cmd == "say" && userIDRe.MatchString(args[0])) && cmd != "sweep" {
+		id, err := b.resolveChannel(args[0])
+		if err != nil {
+			return err
+		}
+		args[0] = id
 	}
 	if cmd == "sweep" {
 		// dry run: what the catch-up sweep would see, and whether each is already handled
@@ -297,14 +328,20 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "history" {
-		// a channel's latest messages, oldest first, rendered like read
-		limit := 50
-		if len(args) > 1 {
-			limit, _ = strconv.Atoi(args[1])
+		// oldest first, rendered like read; pages back as far as the range or limit needs
+		o, err := parseHistoryArgs(args[1:], time.Now())
+		if err != nil {
+			return err
 		}
-		out, err := b.transcript(args[0], "", "", max(limit, 1))
-		fmt.Print(out)
-		return err
+		msgs, truncated, err := b.history(args[0], o)
+		if err != nil {
+			return err
+		}
+		fmt.Print(b.render(args[0], msgs, true, o.files))
+		if truncated {
+			fmt.Fprintln(os.Stderr, truncationNote(len(msgs)))
+		}
+		return nil
 	}
 	ch, ts := args[0], args[1]
 	switch cmd {
@@ -381,6 +418,10 @@ func runMCP(b *bridge, stateDir string) {
 		return nil
 	}
 
+	num := map[string]any{"type": "number"}
+	// channel arguments take an id, "#name", or "@user" (your DM with them)
+	chanArg := func(a map[string]any) (string, error) { return b.resolveChannel(strArg(a, "channel")) }
+
 	b.ackOnTrigger = true
 	srv := newMCPServer("slack", channelInstructions, []tool{
 		{
@@ -391,7 +432,11 @@ func runMCP(b *bridge, stateDir string) {
 				if err := connected(); err != nil {
 					return "", err
 				}
-				ch, th := strArg(a, "channel"), strArg(a, "thread_ts")
+				ch, err := chanArg(a)
+				if err != nil {
+					return "", err
+				}
+				th := strArg(a, "thread_ts")
 				return "sent", b.say(ch, th, b.mentionRequester(ch, th, strArg(a, "text")))
 			},
 		},
@@ -403,7 +448,11 @@ func runMCP(b *bridge, stateDir string) {
 				if err := connected(); err != nil {
 					return "", err
 				}
-				return "reacted", b.client().AddReaction(strings.Trim(strArg(a, "emoji"), ":"), slack.NewRefToMessage(strArg(a, "channel"), strArg(a, "ts")))
+				ch, err := chanArg(a)
+				if err != nil {
+					return "", err
+				}
+				return "reacted", b.client().AddReaction(strings.Trim(strArg(a, "emoji"), ":"), slack.NewRefToMessage(ch, strArg(a, "ts")))
 			},
 		},
 		{
@@ -418,7 +467,111 @@ func runMCP(b *bridge, stateDir string) {
 				if v, ok := a["limit"].(float64); ok && v > 0 {
 					n = int(v)
 				}
-				return b.readThread(strArg(a, "channel"), strArg(a, "ts"), n)
+				ch, err := chanArg(a)
+				if err != nil {
+					return "", err
+				}
+				return b.readThread(ch, strArg(a, "ts"), n)
+			},
+		},
+		{
+			Name: "slack_history",
+			Description: "Read a channel's messages, oldest first, paging back as far as needed. channel is an id, #name, or @user (your DM). " +
+				"before/after take a Slack ts, a date (2026-12-01, 2026-12-01T15:04), today/yesterday, or an age (36h, 7d, 2w). " +
+				"With only after, you get the first messages after it; otherwise the latest. all=true takes everything in range. " +
+				"Attachments are listed, not downloaded, unless files=true.",
+			InputSchema: obj(map[string]any{"channel": str, "limit": num, "before": str, "after": str, "all": map[string]any{"type": "boolean"}, "files": map[string]any{"type": "boolean"}}, "channel"),
+			handler: func(a map[string]any) (string, error) {
+				if err := connected(); err != nil {
+					return "", err
+				}
+				ch, err := chanArg(a)
+				if err != nil {
+					return "", err
+				}
+				var args []string
+				if v, ok := a["limit"].(float64); ok && v > 0 {
+					args = append(args, strconv.Itoa(int(v)))
+				}
+				for _, k := range []string{"before", "after"} {
+					if v := strArg(a, k); v != "" {
+						args = append(args, "--"+k, v)
+					}
+				}
+				if v, _ := a["all"].(bool); v {
+					args = append(args, "--all")
+				}
+				if v, _ := a["files"].(bool); v {
+					args = append(args, "--files")
+				}
+				o, err := parseHistoryArgs(args, time.Now())
+				if err != nil {
+					return "", err
+				}
+				msgs, truncated, err := b.history(ch, o)
+				if err != nil {
+					return "", err
+				}
+				if len(msgs) == 0 {
+					return "(no messages in that range)", nil
+				}
+				out := b.render(ch, msgs, true, o.files)
+				if truncated {
+					out += "\n" + truncationNote(len(msgs)) + "\n"
+				}
+				return out, nil
+			},
+		},
+		{
+			Name:        "slack_channel",
+			Description: "Find Slack conversations by name (exact, prefix, then substring; channels you're in first). Returns id, #name, kind (public/private/mpim).",
+			InputSchema: obj(map[string]any{"name": str}, "name"),
+			handler: func(a map[string]any) (string, error) {
+				if err := connected(); err != nil {
+					return "", err
+				}
+				hits, err := b.findChannels(strArg(a, "name"))
+				if err != nil {
+					return "", err
+				}
+				if len(hits) == 0 {
+					return "no channel matches", nil
+				}
+				return formatChannels(hits, 20), nil
+			},
+		},
+		{
+			Name:        "slack_user",
+			Description: "Find Slack users by name, @handle or email (fuzzy). Returns user id, @handle, display name, real name, email.",
+			InputSchema: obj(map[string]any{"query": str}, "query"),
+			handler: func(a map[string]any) (string, error) {
+				if err := connected(); err != nil {
+					return "", err
+				}
+				hits, err := b.findUsers(strArg(a, "query"))
+				if err != nil {
+					return "", err
+				}
+				if len(hits) == 0 {
+					return "no user matches", nil
+				}
+				return formatUsers(hits, 20), nil
+			},
+		},
+		{
+			Name: "slack_search",
+			Description: "Search Slack messages (search.messages, newest first). in is a channel (#name or id), from a user (@handle, name or id), " +
+				"after/before a date or age. Slack search syntax works in query too. Prints permalink, channel, ts, user and text.",
+			InputSchema: obj(map[string]any{"query": str, "in": str, "from": str, "after": str, "before": str, "limit": num}),
+			handler: func(a map[string]any) (string, error) {
+				if err := connected(); err != nil {
+					return "", err
+				}
+				o := searchOpts{query: strArg(a, "query"), in: strArg(a, "in"), from: strArg(a, "from"), after: strArg(a, "after"), before: strArg(a, "before"), limit: 20}
+				if v, ok := a["limit"].(float64); ok && v > 0 {
+					o.limit = int(v)
+				}
+				return b.search(o)
 			},
 		},
 	})
