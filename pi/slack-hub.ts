@@ -144,8 +144,9 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
   const onRequest = (m: HubMessage) => {
     pi.sendMessage(
       { customType: REQUEST_TYPE, content: m.text ?? "", display: true, details: { id: m.id, ...(m.meta ?? {}) } },
-      // followUp: a request that lands mid-turn waits for the turn rather than steering it
-      { triggerTurn: true, deliverAs: "followUp" },
+      // steer: a request that lands mid-turn is injected after the current tool call (like typing into a busy
+      // session), rather than waiting for the whole turn to finish; idle, it just starts a turn
+      { triggerTurn: true, deliverAs: "steer" },
     );
   };
 
