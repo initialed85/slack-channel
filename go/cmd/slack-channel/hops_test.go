@@ -185,6 +185,11 @@ func TestEveryones(t *testing.T) {
 	if b.matchAgentTrigger(claude, "everyone's lunch is here") != nil {
 		t.Error("only agent kinds")
 	}
+	for _, post := range []string{":robot_face: *Codex:* @everyone's agents, done?", ":robot_face: *Codex:* <!everyone>'s claude hi"} {
+		if got := leadingTags(post); b.matchAgentTrigger(claude, got) == nil {
+			t.Errorf("%q: leading tag %q should reach claude", post, got)
+		}
+	}
 	if got := leadingTags(":robot_face: *Codex:* I asked everyone's claude earlier"); got != "" {
 		t.Errorf("mid-sentence doesn't hop: %q", got)
 	}
