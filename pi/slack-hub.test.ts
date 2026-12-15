@@ -82,7 +82,7 @@ test("injects requests as a triggered follow-up", () => {
   assert.equal(pi.sent.length, 1);
   assert.equal(pi.sent[0].message.customType, "slack-request");
   assert.equal(pi.sent[0].message.content, "look at this");
-  assert.deepEqual(pi.sent[0].options, { triggerTurn: true, deliverAs: "followUp" });
+  assert.deepEqual(pi.sent[0].options, { triggerTurn: true, deliverAs: "steer" });
   hub.disconnect();
 });
 
