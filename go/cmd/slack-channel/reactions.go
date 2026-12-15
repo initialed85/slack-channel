@@ -33,7 +33,7 @@ func (b *bridge) onReaction(e *slack.ReactionAddedEvent) {
 	if b.reactionDelay <= 0 || e.Item.Type != "message" || e.ItemUser != b.selfID {
 		return // Claude posts as you, so its messages are yours; anyone else's can't be Claude's
 	}
-	if e.User == b.selfID && b.isAck(e.Reaction) {
+	if e.User == b.selfID && b.isOwnAck(e.Item.Channel, e.Item.Timestamp, e.Reaction) {
 		return // the bridge's own ack, not a reaction anyone made
 	}
 	key := e.Item.Channel + "/" + e.Item.Timestamp

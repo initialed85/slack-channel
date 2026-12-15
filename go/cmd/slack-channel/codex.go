@@ -295,6 +295,11 @@ func sendToCodex(threadName, body string, onApproval func(what string)) error {
 	// mid-turn already (Ed typing at it, or a previous Slack request): steer the running turn instead
 	if turn, err := c.activeTurn(ctx, id); err == nil && turn != "" {
 		if _, err := c.call(ctx, "turn/steer", map[string]any{"threadId": id, "expectedTurnId": turn, "input": input}); err == nil {
+			watching = true // the steered turn can ask for approval too: stay on it until it completes
+			go func() {
+				defer c.Close()
+				c.watch(id, time.Now().Add(codexWatchFor))
+			}()
 			return nil
 		}
 		// the turn ended in between: start a new one

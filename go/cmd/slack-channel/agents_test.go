@@ -100,8 +100,12 @@ func TestAgentPosts(t *testing.T) {
 	if got := stripReplyPrefix(":robot_face: *Codex:* hi"); got != "hi" {
 		t.Errorf("strip: %q", got)
 	}
-	if !b.isAck("brain") || !b.isAck("eyes") || b.isAck("+1") {
-		t.Error("isAck")
+	b.ownAcks.Store("C0TESTCH1/1.2/brain", time.Now())
+	if !b.isOwnAck("C0TESTCH1", "1.2", "brain") {
+		t.Error("the bridge's own ack is recognised")
+	}
+	if b.isOwnAck("C0TESTCH1", "1.2", "brain") || b.isOwnAck("C0TESTCH1", "9.9", "eyes") {
+		t.Error("your own brain/eyes reaction is a real reaction")
 	}
 }
 
@@ -173,7 +177,7 @@ func TestEditGoesToEveryAgent(t *testing.T) {
 func TestApprovalWhat(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"command":"rm -rf build","reason":"clean"}`: "to run `rm -rf build` (clean)",
-		`{"command":["git","push"]}`:                 "to run `git push`",
+		`{"command":["git","push"]}`:                  "to run `git push`",
 	} {
 		if got := approvalWhat("item/commandExecution/requestApproval", []byte(raw)); got != want {
 			t.Errorf("%s: %q", raw, got)

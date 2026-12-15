@@ -75,6 +75,7 @@ type bridge struct {
 	names sync.Map // user ID -> display name
 	seen  sync.Map // channel/ts we've already acted on
 
+	ownAcks       sync.Map                                                           // channel/ts/emoji -> when the bridge added that ack, so your own same emoji still counts
 	deliveredText sync.Map                                                           // channel/ts -> delivered, so an edit can show before and after (edits.go)
 	forwardEdit   func(channel, ts, threadTS, user, oldText, newText, target string) // nil: dispatchEdit (tests swap it)
 
@@ -284,6 +285,9 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 		for _, h := range hits {
 			b.engaged.touch(engagedKey(h.a.kind, e.Channel, thread))
 		}
+	}
+	for _, h := range hits { // every target, before any dispatch starts, so an edit right away reaches them all
+		b.rememberDelivered(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, h.target)
 	}
 	for _, h := range hits {
 		logf("triggered %s in %s at %s (via %s, follow-up %v)", h.a.kind, e.Channel, e.Timestamp, via, followUp)
@@ -574,7 +578,9 @@ func (b *bridge) ackAs(a *agent, channel, ts, threadTS string) error {
 		a = b.agent("claude")
 	}
 	if a.ack != "" {
+		b.ownAcks.Store(channel+"/"+ts+"/"+a.ack, time.Now()) // before adding: the reaction_added event can beat the reply
 		if err := b.client().AddReaction(a.ack, slack.NewRefToMessage(channel, ts)); err != nil {
+			b.ownAcks.Delete(channel + "/" + ts + "/" + a.ack)
 			logf("ack reaction: %v", err)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type agent struct {
@@ -141,14 +142,11 @@ func (b *bridge) defuse(text string) string {
 	return text
 }
 
-// isAck says whether reaction is one the bridge itself puts on as an ack.
-func (b *bridge) isAck(reaction string) bool {
-	for _, a := range b.agentList() {
-		if a.ack != "" && a.ack == reaction {
-			return true
-		}
-	}
-	return false
+// isOwnAck says whether this reaction on channel/ts is one the bridge itself just put on as an ack (and forgets it).
+// The same emoji added by you is a real reaction.
+func (b *bridge) isOwnAck(channel, ts, reaction string) bool {
+	at, ok := b.ownAcks.LoadAndDelete(channel + "/" + ts + "/" + reaction)
+	return ok && time.Since(at.(time.Time)) < time.Minute
 }
 
 // engagedKey is the follow-log key for an agent's thread; Claude keeps the old key so existing state carries over.
