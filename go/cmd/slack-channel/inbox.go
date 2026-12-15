@@ -175,7 +175,8 @@ Permission prompts still need them at the terminal.`, owner)
 - Attach a file to the thread: %[3]s upload%[11]s %[4]s %[5]s <path> ["comment"]
 - More of the thread: %[3]s read %[4]s %[5]s   (and: history, search, channel, user)
 - When finished: %[3]s react %[8]s %[6]s +1   (or "question" if you're blocked on them)
-- When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.`,
+- When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
+- If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; react :cat2: on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
 		owner, meta["channel_name"], bin, ch, th, reactTS, who, reactCh, name, tag, as)
 }
 

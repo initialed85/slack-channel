@@ -192,6 +192,8 @@ agent post wakes nobody. Ask "`@claude @codex` argue about X" and they can go ba
   the thread "paused after 64 bot turns; reply to continue".
 - Any human message in the thread resets the count. Reply `stop`, or react :octagonal_sign: on the thread root or
   an agent's post, to use up what's left.
+- Done signal (from pi-team-room): an agent with nothing substantive to add reacts :cat2: instead of posting, and
+  a :cat2: wakes nobody. A post that's only :cat2: / 🐈 is never passed on and isn't a hop.
 - An agent's request carries none of your authority: the delivery says it came from that agent, not you.
 
 ## Remote agents: the hub (Pi)

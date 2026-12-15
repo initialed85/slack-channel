@@ -127,3 +127,20 @@ func TestPauseNoticeOncePerPause(t *testing.T) {
 		t.Error("after a human speaks, the next pause is told again")
 	}
 }
+
+func TestDoneSignal(t *testing.T) {
+	for _, s := range []string{":robot_face: *Codex:* :cat2:", ":robot_face: *Pi:*  🐈 "} {
+		if !isDone(s) {
+			t.Errorf("%q is done", s)
+		}
+	}
+	if isDone(":robot_face: *Codex:* @claude :cat2: but also this") {
+		t.Error("a post with more than the signal isn't done")
+	}
+	if out := replyHowTo("bin", "Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "codex"}); !strings.Contains(out, "react :cat2:") {
+		t.Error("the footer should explain the done signal")
+	}
+	if out := hubHowTo("Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "pi"}); !strings.Contains(out, "emoji=cat2") {
+		t.Error("the hub footer should explain the done signal")
+	}
+}

@@ -18,6 +18,15 @@ import (
 
 const stopReaction = "octagonal_sign"
 
+// doneReaction is an agent's "nothing more to add" (pi-team-room's 🐈): terminal, it wakes nobody.
+const doneReaction = "cat2"
+
+// isDone says whether an agent's post is nothing but the done signal: never delivered, never a hop.
+func isDone(text string) bool {
+	t := strings.TrimSpace(agentPrefixRe.ReplaceAllString(text, ""))
+	return t == ":"+doneReaction+":" || t == "🐈"
+}
+
 type hopLog struct {
 	mu    sync.Mutex
 	n     map[string]int       // "ch/thread" -> agent-to-agent deliveries since the last human message
@@ -134,6 +143,9 @@ func isStop(text string) bool {
 func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 	if b.agentHops <= 0 || b.hops == nil || !b.hops.live(e.Timestamp, via) {
 		return
+	}
+	if isDone(e.Text) {
+		return // "done": the end of an exchange, not a turn in it
 	}
 	from := b.postedBy(e.Text)
 	if from == nil {

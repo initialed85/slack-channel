@@ -459,6 +459,7 @@ func hubHowTo(owner string, meta map[string]string) string {
 - Reply with the slack tool: action=say channel=%[2]s thread_ts=%[3]s text=... (posts as %[1]s, marked as %[4]s; everyone in %[5]s sees it, so keep it short). They answer with "@%[6]s ..." in the same thread.
 - More context: action=read channel=%[2]s ts=%[3]s (also history, search, channel, user)
 - When finished: action=react channel=%[7]s ts=%[8]s emoji=+1 (or "question" if you're blocked on them)
-- When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.`,
+- When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
+- If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; action=react emoji=cat2 on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
 		owner, ch, th, name, meta["channel_name"], meta["agent"], reactCh, reactTS, who)
 }
