@@ -38,12 +38,39 @@ func codexSocket() string {
 	return filepath.Join(home, "app-server-control", "app-server-control.sock")
 }
 
+// codexBin finds the codex CLI: SLACK_CODEX_BIN, else PATH, else where its installers put it (a launchd service
+// gets a minimal PATH, without ~/.local/bin or Homebrew).
+func codexBin() string {
+	if v := os.Getenv("SLACK_CODEX_BIN"); v != "" {
+		return v
+	}
+	if p, err := exec.LookPath("codex"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	for _, p := range []string{
+		filepath.Join(home, ".local", "bin", "codex"),
+		filepath.Join(codexHome, "packages", "standalone", "current", "bin", "codex"),
+		"/opt/homebrew/bin/codex",
+		"/usr/local/bin/codex",
+	} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return "codex"
+}
+
 var codexReported atomic.Value // the socketPath from the last `codex app-server daemon start`
 
 // ensureCodexDaemon starts the Codex app-server daemon if it isn't running (`daemon start` is idempotent: it
 // answers "alreadyRunning") and remembers the socket path it reports.
 func ensureCodexDaemon(ctx context.Context) (string, error) {
-	out, err := exec.CommandContext(ctx, "codex", "app-server", "daemon", "start").Output()
+	out, err := exec.CommandContext(ctx, codexBin(), "app-server", "daemon", "start").Output()
 	if err != nil {
 		return "", fmt.Errorf("codex app-server daemon start: %w", err)
 	}

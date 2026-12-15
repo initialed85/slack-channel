@@ -221,6 +221,7 @@ Pi doesn't need to run on the bridge's machine: it dials in to a websocket hub t
 | `SLACK_CHANNEL_HUB_TLS_CERT` / `_KEY` | *(unset)* | Serve the hub over TLS. |
 | `SLACK_CHANNEL_AGENT_TOKENS` | *(empty)* | `kind=token,...`: one token per hub agent. No tokens, no hub. |
 | `SLACK_CODEX_SOCKET` | *(from the daemon)* | The Codex app-server control socket. |
+| `SLACK_CODEX_BIN` | *(found)* | The codex CLI, if it isn't on PATH, in ~/.local/bin, Codex's standalone install or Homebrew. |
 | `SLACK_CODEX_CWD` / `SLACK_CODEX_MODEL` | *(Codex's)* | Working directory for a new `slack` thread; model for Slack turns. |
 | `SLACK_CODEX_APPROVAL_POLICY` | *(Codex's)* | Approval policy for Slack turns. |
 
