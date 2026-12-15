@@ -153,3 +153,39 @@ func TestStopOnUntaggedAgentPost(t *testing.T) {
 		t.Error("a stop reaction on an untagged agent post stops its thread")
 	}
 }
+
+func TestEveryones(t *testing.T) {
+	b := testAgents(t)
+	claude, codex := b.agent("claude"), b.agent("codex")
+	for _, s := range []string{"everyone's claude, who's on call?", "EVERYONE’S CLAUDE hi", "(everyone's @claude) ping"} {
+		if b.matchAgentTrigger(claude, s) == nil {
+			t.Errorf("%q should reach claude", s)
+		}
+		if b.matchAgentTrigger(codex, s) != nil {
+			t.Errorf("%q isn't for codex", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "everyone's codex: thoughts?") == nil {
+		t.Error("everyone's codex reaches codex")
+	}
+	if b.matchAgentTrigger(claude, "try `everyone's claude` sometime") != nil {
+		t.Error("not inside code")
+	}
+	if got := leadingTags(":robot_face: *Codex:* everyone's claude, any objections?"); got == "" || b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("an agent post can start with everyone's claude: %q", got)
+	}
+	for _, s := range []string{"everyone's agents: roll call", "@everyone's agents roll call", "<!everyone>'s agents roll call", "<!everyone|@everyone>’s claude hi"} {
+		if b.matchAgentTrigger(claude, s) == nil {
+			t.Errorf("%q should reach claude", s)
+		}
+	}
+	if b.matchAgentTrigger(codex, "@everyone's agents, roll call") == nil {
+		t.Error("everyone's agents reaches codex too")
+	}
+	if b.matchAgentTrigger(claude, "everyone's lunch is here") != nil {
+		t.Error("only agent kinds")
+	}
+	if got := leadingTags(":robot_face: *Codex:* I asked everyone's claude earlier"); got != "" {
+		t.Errorf("mid-sentence doesn't hop: %q", got)
+	}
+}

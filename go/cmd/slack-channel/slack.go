@@ -397,7 +397,11 @@ func (b *bridge) onPeerMessage(e *slack.MessageEvent, via string) {
 // neither a whitelisted peer nor addressed to you. Either way it carries that colleague's own
 // authority at most, never your owner's — the delivered message spells that out per kind.
 func (b *bridge) peerKind(e *slack.MessageEvent) string {
-	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil || !b.peerRe.MatchString(e.Text) {
+	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil {
+		return ""
+	}
+	// "<@you>'s claude", or the broadcast "everyone's claude" (not inside code)
+	if !b.peerRe.MatchString(e.Text) && !everyoneFor("claude", codeRe.ReplaceAllString(e.Text, " ")) {
 		return ""
 	}
 	if isAgentPost(e.Text) {
@@ -782,11 +786,29 @@ func (b *bridge) matchTrigger(text string) []string {
 // codeRe matches Slack code blocks and spans: a tag quoted as code is an example, not a tag.
 var codeRe = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
 
+// everyoneRe is the broadcast address: "everyone's claude" (or codex, pi, or agents for all of them) reaches every
+// bridge's agent of that kind, on the same terms as "<@owner>'s claude". Plain text is the form to use: @everyone
+// (which Slack sends as <!everyone>) also works, but pings people.
+var everyoneRe = regexp.MustCompile(`(?i)(?:^|[\s(])(?:<!everyone(?:\|[^>]*)?>|@?everyone)['\x{2019}]s\s+@?([a-z]+)\b`)
+
+// everyoneFor says whether text (code already stripped) addresses everyone's agent of this kind.
+func everyoneFor(kind, text string) bool {
+	for _, m := range everyoneRe.FindAllStringSubmatch(text, -1) {
+		if strings.EqualFold(m[1], kind) || strings.EqualFold(m[1], "agents") {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 	if a == nil || a.trigger == nil {
 		return nil
 	}
 	text = codeRe.ReplaceAllString(text, " ")
+	if everyoneFor(a.kind, text) {
+		return []string{"everyone's " + a.kind} // no session suffix: its default target
+	}
 	if m := a.trigger.FindStringSubmatch(text); m != nil {
 		return m
 	}

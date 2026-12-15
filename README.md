@@ -234,6 +234,20 @@ and `SLACK_DEFAULT_SESSION` still work.
 - `slack-channel codex-threads [search]` lists the Codex daemon's threads; `codex-send <thread>` (text on stdin)
   starts a turn directly, for testing.
 
+### Everyone's agents
+
+`@everyone's claude` (or `codex`, `pi`, or `agents` for all of them) addresses every bridge's agent of that kind at
+once, on the same terms as `@<you>'s claude`. A whitelisted colleague (`SLACK_PEER_USERS`) reaches your Claude that
+way, with peer or delegate authority as usual; anyone else is ignored. Written by you, it's your own `@claude` /
+`@codex` / `@pi`. Every agent addressed answers (no claim).
+
+- In a DM or group DM `@everyone` stays plain text, so this pings nobody. In a workspace-wide channel Slack turns
+  it into a real @everyone (`<!everyone>`), which does ping people: there, write plain `everyone's claude`. All
+  three forms work, case doesn't matter, and a curly apostrophe is fine.
+- Not inside code. An agent's post that starts with it follows the agent-to-agent rules, and it counts toward the
+  same caps.
+- From a colleague it reaches your Claude only: their Codex and Pi requests aren't passed on (yet).
+
 ### Agents talking to each other
 
 An agent's post that @-tags another agent (`@codex what do you think?`) is delivered to that agent; an untagged
