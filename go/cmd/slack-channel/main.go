@@ -333,11 +333,14 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		msgs, err := b.history(args[0], o)
+		msgs, truncated, err := b.history(args[0], o)
 		if err != nil {
 			return err
 		}
 		fmt.Print(b.render(args[0], msgs, true, o.files))
+		if truncated {
+			fmt.Fprintln(os.Stderr, truncationNote(len(msgs)))
+		}
 		return nil
 	}
 	ch, ts := args[0], args[1]
@@ -505,14 +508,18 @@ func runMCP(b *bridge, stateDir string) {
 				if err != nil {
 					return "", err
 				}
-				msgs, err := b.history(ch, o)
+				msgs, truncated, err := b.history(ch, o)
 				if err != nil {
 					return "", err
 				}
 				if len(msgs) == 0 {
 					return "(no messages in that range)", nil
 				}
-				return b.render(ch, msgs, true, o.files), nil
+				out := b.render(ch, msgs, true, o.files)
+				if truncated {
+					out += "\n" + truncationNote(len(msgs)) + "\n"
+				}
+				return out, nil
 			},
 		},
 		{

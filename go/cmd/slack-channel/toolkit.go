@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,47 +82,79 @@ type historyOpts struct {
 
 // history pages conversations.history until the limit or the range is met and returns messages oldest first.
 // With only --after (no --before) you get the first messages after that point; otherwise the latest ones.
-func (b *bridge) history(channel string, o historyOpts) ([]slack.Message, error) {
-	api := b.client()
+// truncated says maxHistory cut the range short (the caller must say so: the result isn't the whole range).
+func (b *bridge) history(channel string, o historyOpts) (msgs []slack.Message, truncated bool, err error) {
 	want := o.limit
 	if o.all || want <= 0 {
 		want = maxHistory
 	}
-	// conversations.history is newest-first; "first N after X" needs the whole range, then the oldest N
-	fromStart := o.after != "" && o.before == "" && !o.all
+	if o.after != "" && o.before == "" {
+		// conversations.history is always newest-first, so "the first N after X" walks forward in time windows,
+		// each fetched whole, until it has N: paging back from now would never reach X on a busy channel
+		lo := slackTime(o.after)
+		span := 24 * time.Hour
+		for len(msgs) < want && lo.Before(time.Now()) {
+			hi := lo.Add(span)
+			page, more, err := b.historyRange(channel, toTS(lo), toTS(hi), maxHistory-len(msgs))
+			if err != nil {
+				return nil, false, err
+			}
+			msgs = append(msgs, page...)
+			if more { // this window alone hit the cap
+				truncated = true
+				break
+			}
+			lo = hi
+			if len(page) < want/4 {
+				span *= 4 // quiet stretch: take bigger steps
+			}
+		}
+		msgs = sortDedupe(msgs)
+		if len(msgs) > want {
+			msgs = msgs[:want]
+			truncated = truncated || o.all
+		} else if o.all && len(msgs) >= maxHistory {
+			truncated = true
+		}
+		return msgs, truncated, nil
+	}
+	msgs, more, err := b.historyRange(channel, o.after, o.before, want)
+	if err != nil {
+		return nil, false, err
+	}
+	return sortDedupe(msgs), more && o.all, nil
+}
+
+// historyRange pages conversations.history over (oldest, latest), newest first, up to n messages. more says there
+// were more than n in the range.
+func (b *bridge) historyRange(channel, oldest, latest string, n int) ([]slack.Message, bool, error) {
+	api := b.client()
 	var msgs []slack.Message
 	cursor := ""
 	for {
-		pageSize := 200
-		if !fromStart && want-len(msgs) < pageSize {
-			pageSize = max(want-len(msgs), 1)
-		}
 		var h *slack.GetConversationHistoryResponse
 		err := withRetry(func() (err error) {
 			h, err = api.GetConversationHistory(&slack.GetConversationHistoryParameters{
-				ChannelID: channel, Oldest: o.after, Latest: o.before, Limit: pageSize, Cursor: cursor,
+				ChannelID: channel, Oldest: oldest, Latest: latest, Limit: min(200, max(n-len(msgs), 1)), Cursor: cursor,
 			})
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		msgs = append(msgs, h.Messages...)
 		cursor = h.ResponseMetaData.NextCursor
-		if !h.HasMore || cursor == "" || len(msgs) >= maxHistory || (!fromStart && len(msgs) >= want) {
-			break
+		if !h.HasMore || cursor == "" {
+			return msgs, false, nil
+		}
+		if len(msgs) >= n {
+			return msgs[:n], true, nil
 		}
 	}
-	slices.Reverse(msgs)
-	msgs = sortDedupe(msgs)
-	if len(msgs) > want {
-		if fromStart {
-			msgs = msgs[:want]
-		} else {
-			msgs = msgs[len(msgs)-want:]
-		}
-	}
-	return msgs, nil
+}
+
+func truncationNote(n int) string {
+	return fmt.Sprintf("(truncated at %d messages: the range holds more; narrow it with --after/--before)", n)
 }
 
 // parseHistoryArgs reads "[limit] [--before X] [--after X] [--all]" (after the channel).
