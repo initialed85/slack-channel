@@ -91,6 +91,7 @@ func TestHubRegisterAndDeliver(t *testing.T) {
 		t.Fatal("before Slack login, delivery waits (its tool calls would fail)")
 	}
 	h.b.api = slack.New("xoxc-test")
+	h.b.slackUp.Store(true)
 	if err := h.deliver("pi", "req-1", "please look", map[string]string{"channel": "C0TESTCH1", "ts": "1.2", "agent": "pi"}); err != nil {
 		t.Fatal(err)
 	}

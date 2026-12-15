@@ -239,8 +239,8 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	if c == nil {
 		return fmt.Errorf("no %s agent connected to the hub", kind)
 	}
-	if h.b != nil && h.b.client() == nil {
-		return fmt.Errorf("not logged in to Slack yet") // its tool calls would fail; keep it queued
+	if h.b != nil && !h.b.slackUp.Load() {
+		return fmt.Errorf("not connected to Slack") // its tool calls would fail; keep it queued until we're back
 	}
 	thread := threadOf(meta)
 	if thread == "" {

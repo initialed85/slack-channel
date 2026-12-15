@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -77,6 +78,7 @@ type bridge struct {
 	seen  sync.Map // channel/ts we've already acted on
 
 	ownAcks       sync.Map                                                           // channel/ts/emoji -> when the bridge added that ack, so your own same emoji still counts
+	slackUp       atomic.Bool                                                        // logged in and listening (false between a dropped connection and the next login)
 	deliveredText sync.Map                                                           // channel/ts -> delivered, so an edit can show before and after (edits.go)
 	forwardEdit   func(channel, ts, threadTS, user, oldText, newText, target string) // nil: dispatchEdit (tests swap it)
 
@@ -132,8 +134,10 @@ func (b *bridge) run() {
 			continue
 		}
 		backoff = 5 * time.Second
+		b.slackUp.Store(true)
 		b.sweepOnce.Do(func() { go b.sweepLoop() })
 		b.listen()
+		b.slackUp.Store(false) // auth went bad or RTM stalled: not usable until the next login
 		time.Sleep(2 * time.Second)
 	}
 }
