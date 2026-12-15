@@ -401,7 +401,7 @@ func (b *bridge) peerKind(e *slack.MessageEvent) string {
 		return ""
 	}
 	// "<@you>'s claude", or the broadcast "everyone's claude" (not inside code)
-	if !b.peerRe.MatchString(e.Text) && !everyoneFor("claude", codeRe.ReplaceAllString(e.Text, " ")) {
+	if plain := codeRe.ReplaceAllString(e.Text, " "); !b.peerRe.MatchString(plain) && !everyoneFor("claude", plain) {
 		return ""
 	}
 	if isAgentPost(e.Text) {

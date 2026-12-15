@@ -215,6 +215,9 @@ func TestOwnersAgents(t *testing.T) {
 	if b.matchAgentTrigger(claude, "`<@U0OWNER01>'s agents`") != nil {
 		t.Error("not inside code")
 	}
+	if got := leadingTags(":robot_face: *Codex:* <@U0OWNER01>'s Agents: done?"); b.matchAgentTrigger(claude, got) == nil {
+		t.Errorf("case doesn't matter in a hop: %q", got)
+	}
 	got := leadingTags(":robot_face: *Codex:* <@U0OWNER01>'s agents: done?")
 	if b.matchAgentTrigger(claude, got) == nil {
 		t.Errorf("an agent post can lead with it: %q", got)
