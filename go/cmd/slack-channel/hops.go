@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,6 +79,23 @@ func (h *hopLog) stop(item string, max int) {
 	h.n[item] = max
 }
 
+var leadTagRe = regexp.MustCompile(`^\s*(<@[A-Z0-9]+>|@[A-Za-z0-9._'-]+(?::[A-Za-z0-9._-]+)?)[\s,:;]*`)
+
+// leadingTags is the run of @-tags an agent's post starts with (after its marker): "@codex @pi what now?" gives
+// "@codex @pi". Only these address another agent; a tag mid-sentence ("you can @pi from here") doesn't.
+func leadingTags(text string) string {
+	rest := agentPrefixRe.ReplaceAllString(text, "")
+	var tags []string
+	for {
+		m := leadTagRe.FindStringSubmatchIndex(rest)
+		if m == nil {
+			return strings.Join(tags, " ")
+		}
+		tags = append(tags, rest[m[2]:m[3]])
+		rest = rest[m[1]:]
+	}
+}
+
 func isStop(text string) bool {
 	t := strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))
 	return t == "stop" || t == ":"+stopReaction+":"
@@ -93,8 +111,9 @@ func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 		return // a colleague's marker, or an agent that isn't configured here
 	}
 	var to []*agent
+	lead := leadingTags(e.Text)
 	for _, a := range b.agentList() {
-		if a != from && b.matchAgentTrigger(a, e.Text) != nil {
+		if a != from && lead != "" && b.matchAgentTrigger(a, lead) != nil {
 			to = append(to, a)
 		}
 	}

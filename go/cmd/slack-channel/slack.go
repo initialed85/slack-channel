@@ -779,10 +779,14 @@ func (b *bridge) matchTrigger(text string) []string {
 	return b.matchAgentTrigger(b.agent("claude"), text)
 }
 
+// codeRe matches Slack code blocks and spans: a tag quoted as code is an example, not a tag.
+var codeRe = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
+
 func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 	if a == nil || a.trigger == nil {
 		return nil
 	}
+	text = codeRe.ReplaceAllString(text, " ")
 	if m := a.trigger.FindStringSubmatch(text); m != nil {
 		return m
 	}

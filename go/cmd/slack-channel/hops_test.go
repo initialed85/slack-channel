@@ -1,10 +1,11 @@
 package main
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"testing"
+	"time"
 )
 
 func TestHopCap(t *testing.T) {
@@ -86,5 +87,32 @@ func TestHopsOnlyLivePosts(t *testing.T) {
 	}
 	if h.live(now, "sweep") || h.live(now, "rtm edit") || h.live(old, "rtm") {
 		t.Error("the sweep, edits and posts from before the start must never start an exchange")
+	}
+}
+
+func TestLeadingTags(t *testing.T) {
+	for in, want := range map[string]string{
+		":robot_face: *Claude:* @codex what do you think?":      "@codex",
+		":robot_face: *Claude:* @codex, @pi: thoughts?":         "@codex @pi",
+		":robot_face: *Claude:* <@U123> @codex hi":              "<@U123> @codex",
+		":robot_face: *Claude:* you can @pi from here":          "",
+		":robot_face: *Claude:* try `@pi say hi` in the thread": "",
+	} {
+		if got := leadingTags(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCodeIsNotATag(t *testing.T) {
+	b := testAgents(t)
+	pi := &agent{kind: "pi", trigger: regexp.MustCompile(`(?i)(?:^|[\s(])@pi\b`)}
+	for _, s := range []string{"type `@pi say hi` there", "```\n@pi say hi\n```"} {
+		if b.matchAgentTrigger(pi, s) != nil {
+			t.Errorf("%q: a tag in code isn't a tag", s)
+		}
+	}
+	if b.matchAgentTrigger(pi, "@pi say hi") == nil {
+		t.Error("a plain tag still is")
 	}
 }
