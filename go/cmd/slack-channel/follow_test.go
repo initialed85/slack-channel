@@ -19,10 +19,10 @@ func TestTsBefore(t *testing.T) {
 
 func TestFollowUp(t *testing.T) {
 	b := &bridge{selfID: "UME", followTTL: time.Hour, engaged: newEngagedLog(t.TempDir())}
-	if b.followUp("C1", "1.1", "hello") {
+	if b.followUp(b.agent("claude"), "C1", "1.1", "hello") {
 		t.Fatal("followed a thread Claude never replied in")
 	}
-	b.engaged.touch("C1", "1.1")
+	b.engaged.touch(engagedKey("claude", "C1", "1.1"))
 	cases := map[string]bool{
 		"yep change to all zeros":                           true,
 		"<@UME> note to self":                               true,
@@ -31,18 +31,18 @@ func TestFollowUp(t *testing.T) {
 		replyPrefix + "Claude's own reply":                  false,
 	}
 	for text, want := range cases {
-		if got := b.followUp("C1", "1.1", text); got != want {
+		if got := b.followUp(b.agent("claude"), "C1", "1.1", text); got != want {
 			t.Errorf("followUp(%q) = %v, want %v", text, got, want)
 		}
 	}
-	if b.followUp("C1", "", "top-level") {
+	if b.followUp(b.agent("claude"), "C1", "", "top-level") {
 		t.Error("followed a top-level message")
 	}
-	if b.followUp("C2", "1.1", "other channel") {
+	if b.followUp(b.agent("claude"), "C2", "1.1", "other channel") {
 		t.Error("followed a thread in another channel")
 	}
 	b.followTTL = 0
-	if b.followUp("C1", "1.1", "disabled") {
+	if b.followUp(b.agent("claude"), "C1", "1.1", "disabled") {
 		t.Error("followed with SLACK_FOLLOW_THREADS=0")
 	}
 }

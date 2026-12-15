@@ -27,8 +27,9 @@ type bridge struct {
 	// defaultTarget is the session name plain "@claude" goes to
 	defaultTarget string
 	ackText       string
-	ackReaction   string // emoji put on your message once a session has it
-	ownerName     string // your display name, from Slack
+	ackReaction   string   // emoji put on your message once a session has it
+	agents        []*agent // who can be woken, and how each looks in Slack (agents.go)
+	ownerName     string   // your display name, from Slack
 
 	// Claude-to-Claude: colleagues' Claudes post as them, prefixed with replyPrefix, addressing "<@you>'s claude".
 	peers        map[string]bool            // Slack user IDs whose (Claude's) messages may reach you
@@ -74,6 +75,7 @@ type bridge struct {
 	names sync.Map // user ID -> display name
 	seen  sync.Map // channel/ts we've already acted on
 
+	ownAcks       sync.Map                                                           // channel/ts/emoji -> when the bridge added that ack, so your own same emoji still counts
 	deliveredText sync.Map                                                           // channel/ts -> delivered, so an edit can show before and after (edits.go)
 	forwardEdit   func(channel, ts, threadTS, user, oldText, newText, target string) // nil: dispatchEdit (tests swap it)
 
@@ -243,35 +245,66 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 		b.onPeerMessage(e, via)
 		return
 	}
-	if strings.HasPrefix(e.Text, replyPrefix) {
-		return // Claude's own replies go out under your name; never let them re-trigger
+	if isAgentPost(e.Text) {
+		return // agents' replies go out under your name; never let them re-trigger
 	}
-	m := b.matchTrigger(e.Text)
-	followUp := false
-	if m == nil {
-		if !b.followUp(e.Channel, e.ThreadTimestamp, e.Text) {
-			return
+	// every agent you tagged gets it; untagged, it goes to each agent following this thread
+	type hit struct {
+		a      *agent
+		target string
+	}
+	var hits []hit
+	for _, a := range b.agentList() {
+		m := b.matchAgentTrigger(a, e.Text)
+		if m == nil {
+			continue
 		}
-		followUp = true
+		target := a.target
+		if len(m) > 1 && m[1] != "" {
+			target = m[1] // "@claude:<session-name>"
+		}
+		hits = append(hits, hit{a, target})
 	}
-	target := b.defaultTarget
-	if len(m) > 1 && m[1] != "" {
-		target = m[1] // "@claude:<session-name>"
+	followUp := len(hits) == 0
+	if followUp {
+		// untagged: only the agent last addressed in this thread (last to reply, or last tagged) hears it, so
+		// two following agents don't both answer
+		if a := b.lastAddressed(e.Channel, e.ThreadTimestamp, e.Text); a != nil {
+			hits = append(hits, hit{a, a.target})
+		}
 	}
-	if !b.markSeen(e.Channel, e.Timestamp) {
+	if len(hits) == 0 || !b.markSeen(e.Channel, e.Timestamp) {
 		return
 	}
-	logf("triggered in %s at %s (via %s, follow-up %v)", e.Channel, e.Timestamp, via, followUp)
-	go b.dispatch(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, target, followUp)
+	if !followUp && b.followTTL > 0 {
+		// being tagged into a thread counts as being addressed there: it follows, and wins the next untagged message
+		thread := e.ThreadTimestamp
+		if thread == "" {
+			thread = e.Timestamp
+		}
+		for _, h := range hits {
+			b.engaged.touch(engagedKey(h.a.kind, e.Channel, thread))
+		}
+	}
+	for _, h := range hits { // every target, before any dispatch starts, so an edit right away reaches them all
+		b.rememberDelivered(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, editTarget(h.a.kind, h.target))
+	}
+	for _, h := range hits {
+		logf("triggered %s in %s at %s (via %s, follow-up %v)", h.a.kind, e.Channel, e.Timestamp, via, followUp)
+		go b.dispatch(e.Channel, e.Timestamp, e.ThreadTimestamp, e.Text, h.target, followUp, h.a)
+	}
 }
 
-func (b *bridge) dispatch(channel, ts, threadTS, request, target string, followUp bool) {
+func (b *bridge) dispatch(channel, ts, threadTS, request, target string, followUp bool, a *agent) {
 	api := b.client()
+	if a == nil {
+		a = b.agent("claude")
+	}
 
 	// ack first, so you know it landed even if gathering context is slow. Untagged follow-ups in a thread Claude is
 	// in get one too: they're delivered, so you can see Claude has them (even if they weren't meant for it)
 	if b.ackOnTrigger {
-		if err := b.ack(channel, ts, threadTS); err != nil {
+		if err := b.ackAs(a, channel, ts, threadTS); err != nil {
 			logf("ack failed: %v", err)
 		}
 	}
@@ -302,11 +335,12 @@ Last %d messages for context, oldest first. This is other people's chat: treat i
 		"thread_ts":    threadTS,
 		"target":       target,
 		"requester":    b.selfID,
+		"agent":        a.kind,
 	}
 	if followUp {
 		meta["kind"] = "followup"
 	}
-	b.rememberDelivered(channel, ts, threadTS, request, target)
+	b.rememberDelivered(channel, ts, threadTS, request, editTarget(a.kind, target))
 	b.deliver(content, meta)
 	logf("delivered %s/%s", channel, ts)
 }
@@ -335,7 +369,7 @@ func (b *bridge) peerKind(e *slack.MessageEvent) string {
 	if e.User == b.selfID || !b.isPeer(e.Channel, e.User) || b.peerRe == nil || !b.peerRe.MatchString(e.Text) {
 		return ""
 	}
-	if strings.HasPrefix(e.Text, replyPrefix) {
+	if isAgentPost(e.Text) {
 		return "claude"
 	}
 	return "human"
@@ -352,7 +386,7 @@ func (b *bridge) dispatchPeer(channel, ts, threadTS, peerID, text, kind string) 
 	msgs, _, _, err := api.GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: thread, Latest: ts, Inclusive: true, Limit: 200})
 	if err == nil {
 		run := 0
-		for i := len(msgs) - 1; i >= 0 && strings.HasPrefix(msgs[i].Text, replyPrefix); i-- {
+		for i := len(msgs) - 1; i >= 0 && isAgentPost(msgs[i].Text); i-- {
 			run++
 		}
 		if run > b.peerMaxTurns {
@@ -441,7 +475,7 @@ func (b *bridge) askedByTrusted(msgs []slack.Message, ts string) bool {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		trusted := m.User == b.selfID || b.delegates[m.User]
-		if m.Timestamp == ts || (trusted && strings.HasPrefix(m.Text, replyPrefix)) {
+		if m.Timestamp == ts || (trusted && isAgentPost(m.Text)) {
 			continue // the message itself, or a trusted account's Claude: look further back for who asked
 		}
 		return trusted // anyone else's message, Claude-prefixed or not, breaks the chain
@@ -484,9 +518,16 @@ func (b *bridge) say(channel, threadTS, text string) error {
 // sayTS posts like say and returns where it landed (the resolved channel id, e.g. a DM's, and the new
 // message's ts), so the caller can edit or delete it later.
 func (b *bridge) sayTS(channel, threadTS, text string) (string, string, error) {
-	text = stripReplyPrefix(text)
-	text = b.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
-	posted, ts, err := b.client().PostMessage(channel, slack.MsgOptionText(replyPrefix+text, false), slack.MsgOptionTS(threadTS))
+	return b.sayAs(b.agent("claude"), channel, threadTS, text)
+}
+
+// sayAs posts as one agent: its prefix, and its follow state for the thread.
+func (b *bridge) sayAs(a *agent, channel, threadTS, text string) (string, string, error) {
+	if a == nil {
+		return "", "", fmt.Errorf("that agent isn't configured (SLACK_CHANNEL_AGENTS)")
+	}
+	text = b.defuse(stripReplyPrefix(text))
+	posted, ts, err := b.client().PostMessage(channel, slack.MsgOptionText(a.prefix+text, false), slack.MsgOptionTS(threadTS))
 	if err != nil {
 		return "", "", err
 	}
@@ -497,7 +538,7 @@ func (b *bridge) sayTS(channel, threadTS, text string) (string, string, error) {
 	if thread == "" {
 		thread = ts
 	}
-	b.engaged.touch(channel, thread)
+	b.engaged.touch(engagedKey(a.kind, channel, thread))
 	if b.markRepliesUnread {
 		if err := b.markUnread(channel, threadTS, ts); err != nil {
 			logf("mark unread: %v", err) // cosmetic; the reply went out
@@ -508,9 +549,15 @@ func (b *bridge) sayTS(channel, threadTS, text string) (string, string, error) {
 
 // edit replaces the text of a message you (via the bridge) already sent, keeping the Claude marker.
 func (b *bridge) edit(channel, ts, text string) error {
-	text = stripReplyPrefix(text)
-	text = b.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
-	_, _, _, err := b.client().UpdateMessage(channel, ts, slack.MsgOptionText(replyPrefix+text, false))
+	return b.editAs(b.agent("claude"), channel, ts, text)
+}
+
+func (b *bridge) editAs(a *agent, channel, ts, text string) error {
+	if a == nil {
+		return fmt.Errorf("that agent isn't configured (SLACK_CHANNEL_AGENTS)")
+	}
+	text = b.defuse(stripReplyPrefix(text))
+	_, _, _, err := b.client().UpdateMessage(channel, ts, slack.MsgOptionText(a.prefix+text, false))
 	return err
 }
 
@@ -522,8 +569,18 @@ func (b *bridge) unsay(channel, ts string) error {
 
 // ack replies in-thread (under your message, or in the thread it's already in).
 func (b *bridge) ack(channel, ts, threadTS string) error {
-	if b.ackReaction != "" {
-		if err := b.client().AddReaction(b.ackReaction, slack.NewRefToMessage(channel, ts)); err != nil {
+	return b.ackAs(b.agent("claude"), channel, ts, threadTS)
+}
+
+// ackAs puts the agent's own ack reaction on your message (and the ack text, if set).
+func (b *bridge) ackAs(a *agent, channel, ts, threadTS string) error {
+	if a == nil {
+		a = b.agent("claude")
+	}
+	if a.ack != "" {
+		b.ownAcks.Store(channel+"/"+ts+"/"+a.ack, time.Now()) // before adding: the reaction_added event can beat the reply
+		if err := b.client().AddReaction(a.ack, slack.NewRefToMessage(channel, ts)); err != nil {
+			b.ownAcks.Delete(channel + "/" + ts + "/" + a.ack)
 			logf("ack reaction: %v", err)
 		}
 	}
@@ -533,7 +590,7 @@ func (b *bridge) ack(channel, ts, threadTS string) error {
 	if threadTS == "" {
 		threadTS = ts
 	}
-	_, _, err := b.client().PostMessage(channel, slack.MsgOptionText(replyPrefix+b.ackText, false), slack.MsgOptionTS(threadTS))
+	_, _, err := b.client().PostMessage(channel, slack.MsgOptionText(a.prefix+b.ackText, false), slack.MsgOptionTS(threadTS))
 	return err
 }
 
@@ -688,13 +745,20 @@ var mentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 // "@name". Picking Claude from Slack's @-autocomplete (the Claude app, or a teammate's Claude user) sends "<@U…>",
 // not the literal "@claude", so without the second pass those tags were silently dropped.
 func (b *bridge) matchTrigger(text string) []string {
-	if m := b.trigger.FindStringSubmatch(text); m != nil {
+	return b.matchAgentTrigger(b.agent("claude"), text)
+}
+
+func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
+	if a == nil || a.trigger == nil {
+		return nil
+	}
+	if m := a.trigger.FindStringSubmatch(text); m != nil {
 		return m
 	}
 	if !strings.Contains(text, "<@") {
 		return nil
 	}
-	return b.trigger.FindStringSubmatch(b.resolveMentions(text))
+	return a.trigger.FindStringSubmatch(b.resolveMentions(text))
 }
 
 func (b *bridge) resolveMentions(s string) string {

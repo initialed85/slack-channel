@@ -36,8 +36,9 @@ func newEngagedLog(stateDir string) *engagedLog {
 }
 
 // touch records that Claude just replied in channel/threadTS.
-func (l *engagedLog) touch(channel, threadTS string) {
-	if l == nil || threadTS == "" {
+// key is engagedKey(agent, channel, threadTS).
+func (l *engagedLog) touch(key string) {
+	if l == nil || strings.HasSuffix(key, "/") {
 		return
 	}
 	l.mu.Lock()
@@ -47,12 +48,13 @@ func (l *engagedLog) touch(channel, threadTS string) {
 		return
 	}
 	defer f.Close()
-	_, _ = fmt.Fprintf(f, "%s/%s\t%d\n", channel, threadTS, time.Now().Unix())
+	// nanoseconds: two agents replying in the same second must still have an order (lastAddressed)
+	_, _ = fmt.Fprintf(f, "%s\t%d\n", key, time.Now().UnixNano())
 }
 
 // lastReply returns when Claude last replied in channel/threadTS (zero if never), trimming the file as it goes.
-func (l *engagedLog) lastReply(channel, threadTS string) time.Time {
-	if l == nil || threadTS == "" {
+func (l *engagedLog) lastReply(key string) time.Time {
+	if l == nil || strings.HasSuffix(key, "/") {
 		return time.Time{}
 	}
 	l.mu.Lock()
@@ -61,7 +63,6 @@ func (l *engagedLog) lastReply(channel, threadTS string) time.Time {
 	if err != nil {
 		return time.Time{}
 	}
-	key := channel + "/" + threadTS
 	var last time.Time
 	var lines []string
 	s := bufio.NewScanner(f)
@@ -72,8 +73,14 @@ func (l *engagedLog) lastReply(channel, threadTS string) time.Time {
 		if !ok || k != key {
 			continue
 		}
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil && time.Unix(n, 0).After(last) {
-			last = time.Unix(n, 0)
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			t := time.Unix(0, n)
+			if n < 1e12 { // written before nanoseconds: seconds
+				t = time.Unix(n, 0)
+			}
+			if t.After(last) {
+				last = t
+			}
 		}
 	}
 	f.Close()
@@ -85,12 +92,28 @@ func (l *engagedLog) lastReply(channel, threadTS string) time.Time {
 
 // followUp reports whether an untriggered message of yours should still reach Claude, because it's in a thread
 // Claude is part of. It's only ever called for your own messages.
-func (b *bridge) followUp(channel, threadTS, text string) bool {
-	if b.followTTL <= 0 || threadTS == "" || strings.HasPrefix(text, replyPrefix) {
+func (b *bridge) followUp(a *agent, channel, threadTS, text string) bool {
+	if a == nil || !a.follow || b.followTTL <= 0 || threadTS == "" || isAgentPost(text) {
 		return false
 	}
-	last := b.engaged.lastReply(channel, threadTS)
+	last := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS))
 	return !last.IsZero() && time.Since(last) < b.followTTL
+}
+
+// lastAddressed picks, among the agents that would follow this untagged message, the one most recently addressed
+// in the thread (it replied, or you tagged it); nil if none follows.
+func (b *bridge) lastAddressed(channel, threadTS, text string) *agent {
+	var best *agent
+	var bestAt time.Time
+	for _, a := range b.agentList() {
+		if !b.followUp(a, channel, threadTS, text) {
+			continue
+		}
+		if at := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS)); best == nil || at.After(bestAt) {
+			best, bestAt = a, at
+		}
+	}
+	return best
 }
 
 // markUnread puts your read marker back to just before Claude's reply, so the reply shows up as unread for you

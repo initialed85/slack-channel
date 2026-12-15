@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/slack-go/slack"
 )
@@ -21,7 +22,10 @@ import (
 // to the same session. In memory only: after a restart the sweep can't tell an edit from an unedited message for
 // anything delivered before it, though the socket still can (it carries the previous text).
 type delivered struct {
-	text, threadTS, target string
+	text, threadTS string
+	// targets is every agent/session the message went to ("kind:target", see editTarget): one message can tag
+	// several agents, and an edit goes to each
+	targets []string
 	// sweepText is the search's rendering of the message once a fetch has shown it isn't a new edit, so the sweep
 	// doesn't fetch the same message every minute when search formats text differently from the socket.
 	sweepText string
@@ -31,9 +35,20 @@ func deliveredKey(channel, ts string) string { return channel + "/" + ts }
 
 func editKey(channel, ts, editedTS string) string { return channel + "/" + ts + "/edit/" + editedTS }
 
-// rememberDelivered records the text a session was given for channel/ts.
+var deliveredMu sync.Mutex
+
+// rememberDelivered records the text a session was given for channel/ts, adding target to those it went to.
 func (b *bridge) rememberDelivered(channel, ts, threadTS, text, target string) {
-	b.deliveredText.Store(deliveredKey(channel, ts), delivered{text: text, threadTS: threadTS, target: target})
+	deliveredMu.Lock()
+	defer deliveredMu.Unlock()
+	key := deliveredKey(channel, ts)
+	prev, _ := b.deliveredText.Load(key)
+	d, _ := prev.(delivered)
+	d.text, d.threadTS = text, threadTS
+	if target != "" && !slices.Contains(d.targets, target) {
+		d.targets = append(d.targets, target)
+	}
+	b.deliveredText.Store(key, d)
 }
 
 // markSeenKey records key as handled; false means it already was. It shares the seen map and log with markSeen.
@@ -61,7 +76,7 @@ func (b *bridge) onMessageChanged(e *slack.MessageEvent, via string) {
 
 // onEdit routes one edit: forwarded if the message was delivered, otherwise judged like a new message.
 func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS, via string) {
-	if user == b.selfID && strings.HasPrefix(newText, replyPrefix) {
+	if user == b.selfID && isAgentPost(newText) {
 		return // the bridge's own posts (Claude's replies, acks)
 	}
 	if oldText == newText && oldText != "" {
@@ -85,27 +100,31 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 	if threadTS == "" {
 		threadTS = d.threadTS
 	}
-	target := d.target
-	if target == "" {
-		target = b.defaultTarget
+	targets := d.targets
+	if len(targets) == 0 {
+		targets = []string{b.defaultTarget}
 	}
-	b.rememberDelivered(channel, ts, threadTS, newText, target)
-	logf("edit of %s/%s (edited %s, via %s)", channel, ts, editedTS, via)
-	if b.forwardEdit != nil {
-		b.forwardEdit(channel, ts, threadTS, user, oldText, newText, target)
-		return
+	b.rememberDelivered(channel, ts, threadTS, newText, "")
+	logf("edit of %s/%s (edited %s, via %s) to %s", channel, ts, editedTS, via, strings.Join(targets, ", "))
+	for _, target := range targets {
+		if b.forwardEdit != nil {
+			b.forwardEdit(channel, ts, threadTS, user, oldText, newText, target)
+			continue
+		}
+		go b.dispatchEdit(channel, ts, threadTS, user, oldText, newText, target)
 	}
-	go b.dispatchEdit(channel, ts, threadTS, user, oldText, newText, target)
 }
 
 func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, target string) {
 	link, _ := b.client().GetPermalink(&slack.PermalinkParameters{Channel: channel, Ts: ts})
+	kind, target := splitTarget(target)
 	meta := map[string]string{
 		"channel":      channel,
 		"channel_name": b.channelName(channel),
 		"ts":           ts,
 		"thread_ts":    threadTS,
 		"target":       target,
+		"agent":        kind,
 		"kind":         "edit",
 		"requester":    user,
 	}
@@ -189,7 +208,7 @@ func (b *bridge) fetchMessage(channel, ts, threadTS string) (*slack.Message, err
 // stripReplyPrefix drops any leading ":robot_face: *Claude…*" marker the text already starts with —
 // the exact one say adds, or a hand-written variant like "*Claude (Ed's):*" — since say re-adds the
 // canonical one. Looping also collapses a doubled-up prefix.
-var replyPrefixRe = regexp.MustCompile(`^:robot_face:\s*\*Claude[^*]*\*\s*`)
+var replyPrefixRe = agentPrefixRe
 
 func stripReplyPrefix(text string) string {
 	for {

@@ -37,6 +37,27 @@ func (b *bridge) pumpInbox(dir string) {
 				continue
 			}
 
+			if k := meta["agent"]; k != "" && k != "claude" {
+				// Codex: a new turn on its named thread in the app-server daemon
+				body += replyHowTo(self, b.ownerName, meta)
+				if err := b.deliverAgent(k, body, meta); err != nil {
+					if !warned[name] {
+						warned[name] = true
+						logf("deliver %s to %s/%s: %v (will retry)", name, k, meta["target"], err)
+					}
+					continue
+				}
+				logf("delivered %s to %s thread %s", name, k, meta["target"])
+				b.noteRequester(meta)
+				if b.client() != nil && (meta["kind"] == "" || meta["kind"] == "followup") {
+					if err := b.ackAs(b.agent(k), meta["channel"], meta["ts"], meta["thread_ts"]); err != nil {
+						logf("ack: %v", err)
+					}
+				}
+				done("delivered")
+				continue
+			}
+
 			sess, ok := findSession(meta["target"])
 			if !ok {
 				if !warned[name] && b.client() != nil {
@@ -88,8 +109,35 @@ func threadOf(meta map[string]string) string {
 	return meta["ts"]
 }
 
+// deliverAgent hands a request to a non-Claude agent.
+func (b *bridge) deliverAgent(kind, body string, meta map[string]string) error {
+	target := meta["target"]
+	switch kind {
+	case "codex":
+		return sendToCodex(target, body, func(what string) { b.approvalNotice(kind, meta, what) })
+	}
+	return fmt.Errorf("no delivery for agent %q", kind)
+}
+
+// approvalNotice tells the Slack thread that an agent wanted an approval the bridge declined.
+func (b *bridge) approvalNotice(kind string, meta map[string]string, what string) {
+	a := b.agent(kind)
+	if a == nil || b.client() == nil {
+		return
+	}
+	msg := fmt.Sprintf(":question: %s wanted %s. Declined: an OK for %s can't come from Slack, so %s needs to do that at the terminal.",
+		agentDefaults[kind].name, what, agentDefaults[kind].name, b.ownerName)
+	if _, _, err := b.sayAs(a, meta["channel"], threadOf(meta), msg); err != nil {
+		logf("approval notice: %v", err)
+	}
+}
+
 func replyHowTo(bin, owner string, meta map[string]string) string {
 	ch, th := meta["channel"], threadOf(meta)
+	name, tag, as := "Claude", "@claude", ""
+	if k := meta["agent"]; k != "" && k != "claude" {
+		name, tag, as = agentDefaults[k].name, "@"+k, " --as "+k
+	}
 	reactCh, reactTS := ch, meta["ts"]
 	if meta["react_channel"] != "" {
 		reactCh, reactTS = meta["react_channel"], meta["react_ts"]
@@ -111,15 +159,15 @@ Permission prompts still need them at the terminal.`, owner)
 
 ---
 %[7]s
-- Reply in the Slack thread (posts as %[1]s, marked as Claude; everyone in %[2]s sees it, so keep it short):
-    %[3]s say %[4]s %[5]s <<'EOF'
+- Reply in the Slack thread (posts as %[1]s, marked as %[9]s; everyone in %[2]s sees it, so keep it short):
+    %[3]s say%[11]s %[4]s %[5]s <<'EOF'
     your reply
     EOF
-  They answer with "@claude ..." in the same thread and it comes back here.
-- Attach a file to the thread: %[3]s upload %[4]s %[5]s <path> ["comment"]
-- More of the thread: %[3]s read %[4]s %[5]s
+  They answer with "%[10]s ..." in the same thread and it comes back here.
+- Attach a file to the thread: %[3]s upload%[11]s %[4]s %[5]s <path> ["comment"]
+- More of the thread: %[3]s read %[4]s %[5]s   (and: history, search, channel, user)
 - When finished: %[3]s react %[8]s %[6]s +1   (or "question" if you're blocked on them)`,
-		owner, meta["channel_name"], bin, ch, th, reactTS, who, reactCh)
+		owner, meta["channel_name"], bin, ch, th, reactTS, who, reactCh, name, tag, as)
 }
 
 func readInbox(p string) (map[string]string, string, error) {

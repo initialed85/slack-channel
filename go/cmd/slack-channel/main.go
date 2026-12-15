@@ -18,6 +18,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,6 +89,12 @@ func loadEnvFiles() {
 	}
 	if v := os.Getenv("SLACK_CHANNEL_DIR"); v != "" {
 		candidates = append(candidates, filepath.Join(v, ".env"))
+	}
+	// an installed binary lives at <install>/go/bin/slack-channel: find <install>/.env from any cwd (an agent's
+	// shell runs `say` from its own working directory). It comes before the cwd's .env, which may be some
+	// unrelated project's
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "..", "..", ".env"))
 	}
 	candidates = append(candidates, ".env")
 	for _, p := range candidates {
@@ -170,6 +177,13 @@ func main() {
 		lookThread:   env("SLACK_LOOK_THREAD", ""),
 	}
 	b.seenLog.load(b)
+	if b.agents, err = loadAgents(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if a := b.agent("claude"); a != nil { // the older fields, still read in a few places
+		b.trigger, b.ackReaction, b.lookReaction, b.defaultTarget = a.trigger, a.ack, a.look, a.target
+	}
 
 	for _, id := range strings.Split(env("SLACK_PEER_USERS", defaultPeers), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -228,8 +242,11 @@ func takeLock(stateDir string) bool {
 // writeInbox drops one request as a markdown file; the slack-inbox script picks these up.
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
+	if k := meta["agent"]; k != "" && k != "claude" {
+		name = fmt.Sprintf("%s-%s-%s.md", meta["ts"], meta["channel"], k) // one message can go to several agents
+	}
 	var sb strings.Builder
-	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "delegate", "kind", "react_channel", "react_ts", "requester"} {
+	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "agent", "peer_name", "peer_id", "peer_kind", "delegate", "kind", "react_channel", "react_ts", "requester"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])
 	}
 	sb.WriteString("\n" + content + "\n")
@@ -265,11 +282,49 @@ func detectWorkspace() string {
 }
 
 func runCLI(b *bridge, cmd string, args []string) error {
+	if cmd == "codex-send" {
+		// start a turn on a Codex thread (created and named if missing), text on stdin; for testing the adapter
+		if len(args) < 1 {
+			return fmt.Errorf("codex-send needs a thread name")
+		}
+		text, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		return sendToCodex(args[0], strings.TrimSpace(string(text)), nil) // exits right away: no approval watch
+	}
+	if cmd == "codex-threads" {
+		// what the Codex app-server has; needs no Slack login
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		c, err := dialCodex(ctx)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		ts, err := c.threads(ctx, strings.Join(args, " "))
+		for _, t := range ts {
+			fmt.Printf("%s\t%s\t%s\t%s\t%.60q\n", t.ID, time.Unix(t.UpdatedAt, 0).Format("2006-01-02 15:04"), t.Name, t.Cwd, t.Preview)
+		}
+		return err
+	}
 	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0, "claim": 2,
 		"channel": 1, "user": 1, "search": 1}
 	n, ok := need[cmd]
 	if !ok {
 		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, claim, channel, user, search, or none for MCP)", cmd)
+	}
+	// --as <agent>: post (say/edit/upload) marked as that agent, and follow the thread as it
+	as := b.agent("claude")
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--as" && i+1 < len(args) && (cmd == "say" || cmd == "edit" || cmd == "upload") {
+			// only a configured agent: the loop guards and defusing only know about those
+			if as = b.agent(strings.ToLower(args[i+1])); as == nil {
+				return fmt.Errorf("--as %s: not in SLACK_CHANNEL_AGENTS (the install's .env)", args[i+1])
+			}
+			args = append(args[:i:i], args[i+2:]...)
+			break
+		}
 	}
 	if len(args) < n {
 		return fmt.Errorf("%s needs %d args", cmd, n)
@@ -359,7 +414,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to say (text goes on stdin)")
 		}
-		posted, newTS, err := b.sayTS(ch, ts, b.mentionRequester(ch, ts, strings.TrimSpace(string(text))))
+		posted, newTS, err := b.sayAs(as, ch, ts, b.mentionRequester(ch, ts, strings.TrimSpace(string(text))))
 		if err == nil {
 			fmt.Printf("%s %s\n", posted, newTS) // feed these to edit/delete
 		}
@@ -372,7 +427,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to edit to (new text goes on stdin; use delete to remove)")
 		}
-		return b.edit(ch, ts, strings.TrimSpace(string(text)))
+		return b.editAs(as, ch, ts, strings.TrimSpace(string(text)))
 	case "delete":
 		return b.unsay(ch, ts)
 	case "claim":
@@ -387,7 +442,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		}
 		comment := ""
 		if len(args) > 3 {
-			comment = replyPrefix + args[3]
+			comment = as.prefix + b.defuse(args[3])
 		}
 		_, err = b.client().UploadFile(slack.UploadFileParameters{
 			File: args[2], FileSize: int(st.Size()), Filename: filepath.Base(args[2]),
@@ -576,6 +631,29 @@ func runMCP(b *bridge, stateDir string) {
 		},
 	})
 	b.deliver = func(content string, meta map[string]string) {
+		if k := meta["agent"]; k != "" && k != "claude" {
+			self, _ := os.Executable()
+			body := content + replyHowTo(self, b.ownerName, meta)
+			// the message is already marked seen, so a failure here must not drop it: retry until it goes, or
+			// until it's as stale as an undelivered inbox file would be
+			go func() {
+				start, wait := time.Now(), 10*time.Second
+				for {
+					err := b.deliverAgent(k, body, meta)
+					if err == nil {
+						return
+					}
+					if time.Since(start) > inboxExpiry {
+						logf("deliver to %s: giving up after %s: %v", k, inboxExpiry, err)
+						return
+					}
+					logf("deliver to %s: %v (retrying in %s)", k, err, wait)
+					time.Sleep(wait)
+					wait = min(wait*2, 5*time.Minute)
+				}
+			}()
+			return
+		}
 		srv.notifyChannel(content, meta)
 		b.noteRequester(meta)
 	}
