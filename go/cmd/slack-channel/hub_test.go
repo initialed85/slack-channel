@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/slack-go/slack"
 )
 
 func TestCheckHubAddr(t *testing.T) {
@@ -86,6 +87,10 @@ func TestHubRegisterAndDeliver(t *testing.T) {
 	if h.granted("pi", "C0TESTCH1", "1.2") {
 		t.Fatal("nothing delivered yet, so nothing granted")
 	}
+	if err := h.deliver("pi", "req-0", "early", map[string]string{"channel": "C0TESTCH1", "ts": "1.2"}); err == nil {
+		t.Fatal("before Slack login, delivery waits (its tool calls would fail)")
+	}
+	h.b.api = slack.New("xoxc-test")
 	if err := h.deliver("pi", "req-1", "please look", map[string]string{"channel": "C0TESTCH1", "ts": "1.2", "agent": "pi"}); err != nil {
 		t.Fatal(err)
 	}
@@ -163,5 +168,20 @@ func TestHubGrantUndo(t *testing.T) {
 	undo()
 	if h.granted("pi", "C0TESTCH1", "2.0") || !h.granted("pi", "C0TESTCH1", "1.0") {
 		t.Error("undo removes only what this delivery added")
+	}
+}
+
+func TestHubUndoKeepsNewerGrant(t *testing.T) {
+	h := &hub{grants: map[string]map[string]time.Time{}}
+	undoOld := h.grantAll("pi", [][2]string{{"C0TESTCH1", "1.0"}})
+	h.grantAll("pi", [][2]string{{"C0TESTCH1", "1.0"}}) // a newer delivery to the same thread succeeds
+	undoOld()                                           // the old send failed
+	if !h.granted("pi", "C0TESTCH1", "1.0") {
+		t.Error("the old delivery's undo must not take away the newer delivery's grant")
+	}
+	undo := h.grantAll("pi", [][2]string{{"C0TESTCH1", "2.0"}})
+	undo()
+	if h.granted("pi", "C0TESTCH1", "2.0") {
+		t.Error("an undo with nothing newer removes the grant")
 	}
 }

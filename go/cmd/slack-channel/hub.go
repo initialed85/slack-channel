@@ -239,6 +239,9 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	if c == nil {
 		return fmt.Errorf("no %s agent connected to the hub", kind)
 	}
+	if h.b != nil && h.b.client() == nil {
+		return fmt.Errorf("not logged in to Slack yet") // its tool calls would fail; keep it queued
+	}
 	thread := threadOf(meta)
 	if thread == "" {
 		thread = topLevel // a look report with no SLACK_LOOK_THREAD goes top-level in the look DM
@@ -257,22 +260,29 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	return nil
 }
 
-// grantAll grants each channel/thread and returns a func that puts the grants back as they were.
+// grantAll grants each channel/thread and returns a func that puts the grants back as they were, leaving alone any
+// that a later delivery has granted again since.
 func (h *hub) grantAll(kind string, targets [][2]string) func() {
 	h.mu.Lock()
-	prev := map[string]time.Time{}
+	defer h.mu.Unlock()
+	prev, mine := map[string]time.Time{}, map[string]time.Time{}
 	for _, t := range targets {
+		if t[0] == "" || t[1] == "" {
+			continue
+		}
 		k := t[0] + "/" + t[1]
-		prev[k] = h.grants[kind][k] // zero: there was none
-	}
-	h.mu.Unlock()
-	for _, t := range targets {
-		h.grant(kind, t[0], t[1])
+		if _, seen := mine[k]; !seen {
+			prev[k] = h.grants[kind][k] // zero: there was none
+		}
+		mine[k] = h.grantLocked(kind, k)
 	}
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for k, at := range prev {
+			if cur, ok := h.grants[kind][k]; !ok || cur != mine[k] {
+				continue // re-granted (or expired) since: not ours to undo
+			}
 			if at.IsZero() {
 				delete(h.grants[kind], k)
 			} else {
@@ -291,6 +301,11 @@ func (h *hub) grant(kind, channel, thread string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.grantLocked(kind, channel+"/"+thread)
+}
+
+// grantLocked grants key ("channel/thread") and returns the time it set. Caller holds h.mu.
+func (h *hub) grantLocked(kind, key string) time.Time {
 	if h.grants[kind] == nil {
 		h.grants[kind] = map[string]time.Time{}
 	}
@@ -300,7 +315,8 @@ func (h *hub) grant(kind, channel, thread string) {
 			delete(h.grants[kind], k)
 		}
 	}
-	h.grants[kind][channel+"/"+thread] = now
+	h.grants[kind][key] = now
+	return now
 }
 
 // granted says whether kind may post or react in channel/thread: only where a request was delivered to it.
