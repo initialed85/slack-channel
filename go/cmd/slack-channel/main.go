@@ -183,7 +183,7 @@ func main() {
 		lookChannel:  env("SLACK_LOOK_CHANNEL", ""),
 		lookThread:   env("SLACK_LOOK_THREAD", ""),
 		// an agent's post that @-tags another agent reaches it, up to this many in a row per thread; 0 turns it off
-		agentHops: envIntDef("SLACK_CHANNEL_AGENT_HOPS", 6),
+		agentHops: envIntDef("SLACK_CHANNEL_AGENT_HOPS", 8),
 		hops:      newHopLog(),
 	}
 	b.seenLog.load(b)
