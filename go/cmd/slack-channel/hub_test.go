@@ -68,7 +68,7 @@ func TestHubRegisterAndDeliver(t *testing.T) {
 	if _, m := dialHub(t, url, hubMsg{Type: "register", Kind: "codex", Name: "x", Token: "s3cret"}); m.Type != "error" {
 		t.Fatalf("a kind without a token should be refused, got %+v", m)
 	}
-	if err := h.deliver("pi", "1", "hi", map[string]string{"channel": "C1", "ts": "1.2"}); err == nil {
+	if err := h.deliver("pi", "1", "hi", map[string]string{"channel": "C0TESTCH1", "ts": "1.2"}); err == nil {
 		t.Fatal("delivering with nobody connected should fail (so the inbox keeps it)")
 	}
 
@@ -76,22 +76,28 @@ func TestHubRegisterAndDeliver(t *testing.T) {
 	if m.Type != "registered" || m.Kind != "pi" || m.Name != "slack" {
 		t.Fatalf("register: %+v", m)
 	}
-	if h.granted("pi", "C1", "1.2") {
+	if h.granted("pi", "C0TESTCH1", "1.2") {
 		t.Fatal("nothing delivered yet, so nothing granted")
 	}
-	if err := h.deliver("pi", "req-1", "please look", map[string]string{"channel": "C1", "ts": "1.2", "agent": "pi"}); err != nil {
+	if err := h.deliver("pi", "req-1", "please look", map[string]string{"channel": "C0TESTCH1", "ts": "1.2", "agent": "pi"}); err != nil {
 		t.Fatal(err)
 	}
 	var req hubMsg
-	if err := ws.ReadJSON(&req); err != nil || req.Type != "request" || req.ID != "req-1" || req.Text != "please look" || req.Meta["channel"] != "C1" {
+	if err := ws.ReadJSON(&req); err != nil || req.Type != "request" || req.ID != "req-1" || req.Text != "please look" || req.Meta["channel"] != "C0TESTCH1" {
 		t.Fatalf("request: %+v %v", req, err)
 	}
-	if !h.granted("pi", "C1", "1.2") || h.granted("pi", "C1", "9.9") || h.granted("claude", "C1", "1.2") {
+	if !h.granted("pi", "C0TESTCH1", "1.2") || h.granted("pi", "C0TESTCH1", "9.9") || h.granted("claude", "C0TESTCH1", "1.2") {
 		t.Error("the grant should cover exactly the delivered thread, for that agent")
 	}
 
+	// a thread that wasn't delivered is refused before anything else
+	_ = ws.WriteJSON(hubMsg{Type: "call", ID: "c0", Tool: "say", Args: map[string]any{"channel": "C0TESTCH9", "thread_ts": "9.9", "text": "x"}})
+	var refused hubMsg
+	if err := ws.ReadJSON(&refused); err != nil || refused.ID != "c0" || !strings.Contains(refused.Error, "wasn't delivered") {
+		t.Fatalf("ungranted say: %+v %v", refused, err)
+	}
 	// tools need Slack; without it the call comes back as an error result, not a dropped connection
-	_ = ws.WriteJSON(hubMsg{Type: "call", ID: "c1", Tool: "say", Args: map[string]any{"channel": "C1", "thread_ts": "1.2", "text": "x"}})
+	_ = ws.WriteJSON(hubMsg{Type: "call", ID: "c1", Tool: "say", Args: map[string]any{"channel": "C0TESTCH1", "thread_ts": "1.2", "text": "x"}})
 	var res hubMsg
 	if err := ws.ReadJSON(&res); err != nil || res.Type != "result" || res.ID != "c1" || res.Error == "" {
 		t.Fatalf("result: %+v %v", res, err)

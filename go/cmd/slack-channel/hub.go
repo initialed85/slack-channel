@@ -290,6 +290,19 @@ func hubArg(args map[string]any, k string) string {
 // call runs one tool for an agent. Writes are limited to threads delivered to it.
 func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	b := h.b
+	// writes first check the grant, so a thread never delivered to this agent is refused whatever else is going on
+	if tool == "say" || tool == "react" {
+		ch := hubArg(args, "channel")
+		if convIDRe.MatchString(ch) {
+			th := hubArg(args, "thread_ts")
+			if tool == "react" && th == "" {
+				th = hubArg(args, "ts")
+			}
+			if !h.granted(a.kind, ch, th) && !(tool == "react" && h.granted(a.kind, ch, hubArg(args, "ts"))) {
+				return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, th, a.kind)
+			}
+		}
+	}
 	if b.client() == nil {
 		return "", fmt.Errorf("not connected to Slack")
 	}
