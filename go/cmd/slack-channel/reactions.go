@@ -26,14 +26,14 @@ type reactionBatcher struct {
 }
 
 func (b *bridge) onReaction(e *slack.ReactionAddedEvent) {
-	if b.isLook(e) {
-		go b.dispatchLook(e.Item.Channel, e.Item.Timestamp)
+	if a := b.lookAgent(e); a != nil {
+		go b.dispatchLook(a, e.Item.Channel, e.Item.Timestamp)
 		return
 	}
 	if b.reactionDelay <= 0 || e.Item.Type != "message" || e.ItemUser != b.selfID {
 		return // Claude posts as you, so its messages are yours; anyone else's can't be Claude's
 	}
-	if e.User == b.selfID && e.Reaction == b.ackReaction {
+	if e.User == b.selfID && b.isAck(e.Reaction) {
 		return // the bridge's own ack, not a reaction anyone made
 	}
 	key := e.Item.Channel + "/" + e.Item.Timestamp
@@ -64,14 +64,16 @@ func (b *bridge) flushReactions(key string) {
 		logf("reactions on %s: %v", key, err)
 		return
 	}
-	if !strings.HasPrefix(text, replyPrefix) {
-		return // one of your own messages, not Claude's
+	a := b.postedBy(text)
+	if a == nil {
+		return // one of your own messages, not an agent's: reactions go only to the agent that posted
 	}
-	b.deliver(reactionContent(b.channelName(rb.channel), b.permalink(rb.channel, rb.ts), strings.TrimPrefix(text, replyPrefix), rb.by), map[string]string{
+	b.deliver(reactionContent(b.channelName(rb.channel), b.permalink(rb.channel, rb.ts), strings.TrimPrefix(text, a.prefix), rb.by), map[string]string{
 		"channel":      rb.channel,
 		"ts":           rb.ts,
 		"thread_ts":    threadTS,
-		"target":       b.defaultTarget,
+		"target":       a.target,
+		"agent":        a.kind,
 		"channel_name": b.channelName(rb.channel),
 		"kind":         "reactions",
 	})

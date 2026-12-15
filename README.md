@@ -153,6 +153,33 @@ lock: a Claude that dies after claiming leaves its hand up, so take a stale :rai
 `<channel>` can also be a user id (`U…`): it means your DM with that person. Set `SLACK_CHANNEL_SHOW_TS=1`
 to have `read`/`history` print each message's `ts`, ready for `edit`/`delete`.
 
+## Codex (and other agents)
+
+Besides Claude, the bridge can wake Codex: `@codex ...` in Slack starts a turn on the Codex thread named `slack`
+(created if missing) in the Codex app-server daemon (`codex app-server daemon start`; the bridge starts it if it
+isn't up). Codex answers with `slack-channel say --as codex ...`, so its posts are marked `:robot_face: *Codex:*`.
+Turn it on with `SLACK_CHANNEL_AGENTS=claude,codex`. Each agent has its own settings:
+
+| Variable (`<AGENT>` = `CLAUDE`, `CODEX`) | Claude default | Codex default |
+|---|---|---|
+| `SLACK_CHANNEL_<AGENT>_TRIGGER` | `@claude[:session]` | `@codex` |
+| `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` | `:robot_face: *Codex:* ` |
+| `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` | `brain` |
+| `SLACK_CHANNEL_<AGENT>_LOOK_REACTION` | `thinking_face` | `face_with_monocle` |
+| `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` | `follow` |
+| `SLACK_CHANNEL_<AGENT>_TARGET` | session `slack` | thread `slack` |
+
+`SLACK_CODEX_SOCKET`, `SLACK_CODEX_CWD` (for a new thread) and `SLACK_CODEX_MODEL` tune the Codex side; Claude's
+older `SLACK_TRIGGER`, `SLACK_ACK_REACTION`, `SLACK_LOOK_REACTION` and `SLACK_DEFAULT_SESSION` still work.
+
+- **Who gets a message:** every agent you tag. `@claude and @codex, compare notes` reaches both.
+- **Thread follow is per agent:** once an agent has replied in a thread, your untagged messages there reach *that*
+  agent (with `FOLLOW_MODE=follow`); tagging Codex into a thread doesn't make Claude follow it, or vice versa.
+- **Reactions** on an agent's post go to the agent that posted it; each agent's look reaction wakes only it.
+- **Loop guards** treat any `:robot_face: *Name:*` post as an agent's, so no agent's post triggers another.
+- `slack-channel codex-threads [search]` lists the daemon's threads; `codex-send <thread>` (text on stdin) starts a
+  turn directly, for testing.
+
 ## Security
 
 - **It posts as you.** There is no separate bot identity. Anything it sends is indistinguishable from

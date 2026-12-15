@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/slack-go/slack"
@@ -61,7 +60,7 @@ func (b *bridge) onMessageChanged(e *slack.MessageEvent, via string) {
 
 // onEdit routes one edit: forwarded if the message was delivered, otherwise judged like a new message.
 func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS, via string) {
-	if user == b.selfID && strings.HasPrefix(newText, replyPrefix) {
+	if user == b.selfID && isAgentPost(newText) {
 		return // the bridge's own posts (Claude's replies, acks)
 	}
 	if oldText == newText && oldText != "" {
@@ -100,12 +99,14 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 
 func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, target string) {
 	link, _ := b.client().GetPermalink(&slack.PermalinkParameters{Channel: channel, Ts: ts})
+	kind, target := splitTarget(target)
 	meta := map[string]string{
 		"channel":      channel,
 		"channel_name": b.channelName(channel),
 		"ts":           ts,
 		"thread_ts":    threadTS,
 		"target":       target,
+		"agent":        kind,
 		"kind":         "edit",
 		"requester":    user,
 	}
@@ -189,7 +190,7 @@ func (b *bridge) fetchMessage(channel, ts, threadTS string) (*slack.Message, err
 // stripReplyPrefix drops any leading ":robot_face: *Claude…*" marker the text already starts with —
 // the exact one say adds, or a hand-written variant like "*Claude (Ed's):*" — since say re-adds the
 // canonical one. Looping also collapses a doubled-up prefix.
-var replyPrefixRe = regexp.MustCompile(`^:robot_face:\s*\*Claude[^*]*\*\s*`)
+var replyPrefixRe = agentPrefixRe
 
 func stripReplyPrefix(text string) string {
 	for {
