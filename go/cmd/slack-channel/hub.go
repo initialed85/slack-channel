@@ -354,8 +354,8 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	if ch := hubArg(args, "channel"); tool == "say" && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
 		return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, hubArg(args, "thread_ts"), a.kind)
 	}
-	if b.client() == nil {
-		return "", fmt.Errorf("not connected to Slack")
+	if b.client() == nil || !b.slackUp.Load() {
+		return "", fmt.Errorf("Slack is reconnecting; try this again in a minute")
 	}
 	limit := func(def int) int {
 		if n, err := strconv.Atoi(hubArg(args, "limit")); err == nil && n > 0 {
