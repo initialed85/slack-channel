@@ -239,19 +239,47 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	if c == nil {
 		return fmt.Errorf("no %s agent connected to the hub", kind)
 	}
-	if err := c.send(hubMsg{Type: "request", ID: id, Text: content, Meta: meta}); err != nil {
-		return err
-	}
 	thread := threadOf(meta)
 	if thread == "" {
 		thread = topLevel // a look report with no SLACK_LOOK_THREAD goes top-level in the look DM
 	}
-	h.grant(kind, meta["channel"], thread)
-	h.grant(kind, meta["channel"], meta["ts"]) // the request itself, for its +1
-	if meta["react_channel"] != "" { // a look: it reports in the look DM, and reacts on the original
-		h.grant(kind, meta["react_channel"], meta["react_ts"])
+	targets := [][2]string{{meta["channel"], thread}, {meta["channel"], meta["ts"]}} // the thread, and the request (for its +1)
+	if meta["react_channel"] != "" {                                                 // a look: it reports in the look DM, and reacts on the original
+		targets = append(targets, [2]string{meta["react_channel"], meta["react_ts"]})
+	}
+	// grant before sending, so an agent that answers at once isn't refused; undo it if the send fails (the request
+	// stays in the inbox and is granted again when it goes)
+	undo := h.grantAll(kind, targets)
+	if err := c.send(hubMsg{Type: "request", ID: id, Text: content, Meta: meta}); err != nil {
+		undo()
+		return err
 	}
 	return nil
+}
+
+// grantAll grants each channel/thread and returns a func that puts the grants back as they were.
+func (h *hub) grantAll(kind string, targets [][2]string) func() {
+	h.mu.Lock()
+	prev := map[string]time.Time{}
+	for _, t := range targets {
+		k := t[0] + "/" + t[1]
+		prev[k] = h.grants[kind][k] // zero: there was none
+	}
+	h.mu.Unlock()
+	for _, t := range targets {
+		h.grant(kind, t[0], t[1])
+	}
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for k, at := range prev {
+			if at.IsZero() {
+				delete(h.grants[kind], k)
+			} else {
+				h.grants[kind][k] = at
+			}
+		}
+	}
 }
 
 // topLevel stands in for "no thread" in a grant: a post at the top of the channel rather than in a thread.

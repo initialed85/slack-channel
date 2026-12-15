@@ -152,3 +152,16 @@ func TestHubGrants(t *testing.T) {
 		t.Errorf("top-level say with the grant should get past it (then fail: no Slack): %v", err)
 	}
 }
+
+func TestHubGrantUndo(t *testing.T) {
+	h, _ := testHub(t)
+	h.grant("pi", "C0TESTCH1", "1.0")
+	undo := h.grantAll("pi", [][2]string{{"C0TESTCH1", "1.0"}, {"C0TESTCH1", "2.0"}})
+	if !h.granted("pi", "C0TESTCH1", "2.0") {
+		t.Fatal("granted before the send")
+	}
+	undo()
+	if h.granted("pi", "C0TESTCH1", "2.0") || !h.granted("pi", "C0TESTCH1", "1.0") {
+		t.Error("undo removes only what this delivery added")
+	}
+}
