@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/slack-go/slack"
 )
@@ -20,7 +22,10 @@ import (
 // to the same session. In memory only: after a restart the sweep can't tell an edit from an unedited message for
 // anything delivered before it, though the socket still can (it carries the previous text).
 type delivered struct {
-	text, threadTS, target string
+	text, threadTS string
+	// targets is every agent/session the message went to ("kind:target", see editTarget): one message can tag
+	// several agents, and an edit goes to each
+	targets []string
 	// sweepText is the search's rendering of the message once a fetch has shown it isn't a new edit, so the sweep
 	// doesn't fetch the same message every minute when search formats text differently from the socket.
 	sweepText string
@@ -30,9 +35,20 @@ func deliveredKey(channel, ts string) string { return channel + "/" + ts }
 
 func editKey(channel, ts, editedTS string) string { return channel + "/" + ts + "/edit/" + editedTS }
 
-// rememberDelivered records the text a session was given for channel/ts.
+var deliveredMu sync.Mutex
+
+// rememberDelivered records the text a session was given for channel/ts, adding target to those it went to.
 func (b *bridge) rememberDelivered(channel, ts, threadTS, text, target string) {
-	b.deliveredText.Store(deliveredKey(channel, ts), delivered{text: text, threadTS: threadTS, target: target})
+	deliveredMu.Lock()
+	defer deliveredMu.Unlock()
+	key := deliveredKey(channel, ts)
+	prev, _ := b.deliveredText.Load(key)
+	d, _ := prev.(delivered)
+	d.text, d.threadTS = text, threadTS
+	if target != "" && !slices.Contains(d.targets, target) {
+		d.targets = append(d.targets, target)
+	}
+	b.deliveredText.Store(key, d)
 }
 
 // markSeenKey records key as handled; false means it already was. It shares the seen map and log with markSeen.
@@ -84,17 +100,19 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 	if threadTS == "" {
 		threadTS = d.threadTS
 	}
-	target := d.target
-	if target == "" {
-		target = b.defaultTarget
+	targets := d.targets
+	if len(targets) == 0 {
+		targets = []string{b.defaultTarget}
 	}
-	b.rememberDelivered(channel, ts, threadTS, newText, target)
-	logf("edit of %s/%s (edited %s, via %s)", channel, ts, editedTS, via)
-	if b.forwardEdit != nil {
-		b.forwardEdit(channel, ts, threadTS, user, oldText, newText, target)
-		return
+	b.rememberDelivered(channel, ts, threadTS, newText, "")
+	logf("edit of %s/%s (edited %s, via %s) to %s", channel, ts, editedTS, via, strings.Join(targets, ", "))
+	for _, target := range targets {
+		if b.forwardEdit != nil {
+			b.forwardEdit(channel, ts, threadTS, user, oldText, newText, target)
+			continue
+		}
+		go b.dispatchEdit(channel, ts, threadTS, user, oldText, newText, target)
 	}
-	go b.dispatchEdit(channel, ts, threadTS, user, oldText, newText, target)
 }
 
 func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, target string) {

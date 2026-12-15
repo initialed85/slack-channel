@@ -90,12 +90,13 @@ func loadEnvFiles() {
 	if v := os.Getenv("SLACK_CHANNEL_DIR"); v != "" {
 		candidates = append(candidates, filepath.Join(v, ".env"))
 	}
-	candidates = append(candidates, ".env")
 	// an installed binary lives at <install>/go/bin/slack-channel: find <install>/.env from any cwd (an agent's
-	// shell runs `say` from its own working directory)
+	// shell runs `say` from its own working directory). It comes before the cwd's .env, which may be some
+	// unrelated project's
 	if exe, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "..", "..", ".env"))
 	}
+	candidates = append(candidates, ".env")
 	for _, p := range candidates {
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -290,7 +291,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return sendToCodex(args[0], strings.TrimSpace(string(text)))
+		return sendToCodex(args[0], strings.TrimSpace(string(text)), nil) // exits right away: no approval watch
 	}
 	if cmd == "codex-threads" {
 		// what the Codex app-server has; needs no Slack login
@@ -635,9 +636,25 @@ func runMCP(b *bridge, stateDir string) {
 	b.deliver = func(content string, meta map[string]string) {
 		if k := meta["agent"]; k != "" && k != "claude" {
 			self, _ := os.Executable()
-			if err := deliverAgent(k, meta["target"], content+replyHowTo(self, b.ownerName, meta)); err != nil {
-				logf("deliver to %s: %v", k, err)
-			}
+			body := content + replyHowTo(self, b.ownerName, meta)
+			// the message is already marked seen, so a failure here must not drop it: retry until it goes, or
+			// until it's as stale as an undelivered inbox file would be
+			go func() {
+				start, wait := time.Now(), 10*time.Second
+				for {
+					err := b.deliverAgent(k, body, meta)
+					if err == nil {
+						return
+					}
+					if time.Since(start) > inboxExpiry {
+						logf("deliver to %s: giving up after %s: %v", k, inboxExpiry, err)
+						return
+					}
+					logf("deliver to %s: %v (retrying in %s)", k, err, wait)
+					time.Sleep(wait)
+					wait = min(wait*2, 5*time.Minute)
+				}
+			}()
 			return
 		}
 		srv.notifyChannel(content, meta)

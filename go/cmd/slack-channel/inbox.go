@@ -40,7 +40,7 @@ func (b *bridge) pumpInbox(dir string) {
 			if k := meta["agent"]; k != "" && k != "claude" {
 				// Codex: a new turn on its named thread in the app-server daemon
 				body += replyHowTo(self, b.ownerName, meta)
-				if err := deliverAgent(k, meta["target"], body); err != nil {
+				if err := b.deliverAgent(k, body, meta); err != nil {
 					if !warned[name] {
 						warned[name] = true
 						logf("deliver %s to %s/%s: %v (will retry)", name, k, meta["target"], err)
@@ -110,12 +110,26 @@ func threadOf(meta map[string]string) string {
 }
 
 // deliverAgent hands a request to a non-Claude agent.
-func deliverAgent(kind, target, body string) error {
+func (b *bridge) deliverAgent(kind, body string, meta map[string]string) error {
+	target := meta["target"]
 	switch kind {
 	case "codex":
-		return sendToCodex(target, body)
+		return sendToCodex(target, body, func(what string) { b.approvalNotice(kind, meta, what) })
 	}
 	return fmt.Errorf("no delivery for agent %q", kind)
+}
+
+// approvalNotice tells the Slack thread that an agent wanted an approval the bridge declined.
+func (b *bridge) approvalNotice(kind string, meta map[string]string, what string) {
+	a := b.agent(kind)
+	if a == nil || b.client() == nil {
+		return
+	}
+	msg := fmt.Sprintf(":question: %s wanted %s. Declined: an OK for %s can't come from Slack, so %s needs to do that at the terminal.",
+		agentDefaults[kind].name, what, agentDefaults[kind].name, b.ownerName)
+	if _, _, err := b.sayAs(a, meta["channel"], threadOf(meta), msg); err != nil {
+		logf("approval notice: %v", err)
+	}
 }
 
 func replyHowTo(bin, owner string, meta map[string]string) string {

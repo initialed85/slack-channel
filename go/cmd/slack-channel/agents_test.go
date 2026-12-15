@@ -158,3 +158,30 @@ func TestLastAddressedWins(t *testing.T) {
 		t.Error("nobody follows an unrelated thread")
 	}
 }
+
+func TestEditGoesToEveryAgent(t *testing.T) {
+	b := testAgents(t)
+	b.rememberDelivered("C1", "1.2", "", "@claude @codex hi", editTarget("claude", "slack"))
+	b.rememberDelivered("C1", "1.2", "", "@claude @codex hi", editTarget("codex", "slack"))
+	b.seen.Store(deliveredKey("C1", "1.2"), true)
+	var got []string
+	b.forwardEdit = func(_, _, _, _, _, _, target string) { got = append(got, target) }
+	b.onEdit("C1", "1.2", "", "UME", "@claude @codex hi", "@claude @codex hello", "1.3", "test")
+	if len(got) != 2 || got[0] == got[1] {
+		t.Errorf("both agents should get the edit: %v", got)
+	}
+}
+
+func TestApprovalWhat(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"command":"rm -rf build","reason":"clean"}`: "to run `rm -rf build` (clean)",
+		`{"command":["git","push"]}`:                 "to run `git push`",
+	} {
+		if got := approvalWhat("item/commandExecution/requestApproval", []byte(raw)); got != want {
+			t.Errorf("%s: %q", raw, got)
+		}
+	}
+	if got := approvalWhat("item/fileChange/requestApproval", []byte(`{"grantRoot":"/x"}`)); got != "to change files under /x" {
+		t.Errorf("%q", got)
+	}
+}

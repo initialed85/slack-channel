@@ -32,6 +32,8 @@ func codexSocket() string {
 type codexClient struct {
 	ws  *websocket.Conn
 	ids atomic.Int64
+	// onApproval hears about each approval Codex asked this client for (always declined: see answerServer)
+	onApproval func(what string)
 }
 
 // dialCodex connects and does the initialize handshake, starting the daemon once if it isn't up.
@@ -66,8 +68,8 @@ func dialCodex(ctx context.Context) (*codexClient, error) {
 
 func (c *codexClient) Close() { _ = c.ws.Close() }
 
-// call sends one request and waits for its response, skipping notifications (and refusing any server request,
-// such as an approval, since nobody is here to answer it: those belong to Codex's own UI).
+// call sends one request and waits for its response, skipping notifications and answering server requests
+// (answerServer).
 func (c *codexClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := c.ids.Add(1)
 	if dl, ok := ctx.Deadline(); ok {
@@ -78,20 +80,18 @@ func (c *codexClient) call(ctx context.Context, method string, params any) (json
 		return nil, err
 	}
 	for {
-		var m struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var m codexMsg
 		if err := c.ws.ReadJSON(&m); err != nil {
 			return nil, fmt.Errorf("%s: %w", method, err)
 		}
-		if m.ID == nil || m.Method != "" {
-			continue // a notification, or a request meant for an interactive client
+		if m.Method != "" {
+			if m.ID != nil {
+				c.answerServer(m)
+			}
+			continue
+		}
+		if m.ID == nil {
+			continue
 		}
 		if string(m.ID) != fmt.Sprint(id) {
 			continue
@@ -100,6 +100,99 @@ func (c *codexClient) call(ctx context.Context, method string, params any) (json
 			return nil, fmt.Errorf("%s: %s (%d)", method, m.Error.Message, m.Error.Code)
 		}
 		return m.Result, nil
+	}
+}
+
+type codexMsg struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// answerServer answers a request from Codex. Approvals are declined: an OK for Codex can't come from Slack (only
+// from Ed at the terminal), so the turn carries on without it and onApproval says what was wanted. Anything else
+// (user input, elicitations, auth) gets an error, since nobody is here to answer it.
+func (c *codexClient) answerServer(m codexMsg) {
+	var decision any
+	switch m.Method {
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		decision = map[string]any{"decision": "decline"}
+	case "execCommandApproval", "applyPatchApproval":
+		decision = map[string]any{"decision": "denied"}
+	case "item/permissions/requestApproval":
+		decision = map[string]any{"permissions": map[string]any{}}
+	}
+	if decision == nil {
+		_ = c.ws.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32601, "message": "the Slack bridge can't answer " + m.Method}})
+		return
+	}
+	_ = c.ws.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": decision})
+	logf("codex: declined %s (approvals can't come from Slack)", m.Method)
+	if c.onApproval != nil {
+		c.onApproval(approvalWhat(m.Method, m.Params))
+	}
+}
+
+// approvalWhat is a one-line description of what an approval request wanted.
+func approvalWhat(method string, params json.RawMessage) string {
+	var p struct {
+		Command   any    `json:"command"`
+		Reason    string `json:"reason"`
+		GrantRoot string `json:"grantRoot"`
+	}
+	_ = json.Unmarshal(params, &p)
+	what := "approval (" + method + ")"
+	switch cmd := p.Command.(type) {
+	case string:
+		what = "to run `" + truncate(cmd, 200) + "`"
+	case []any:
+		parts := make([]string, 0, len(cmd))
+		for _, x := range cmd {
+			parts = append(parts, fmt.Sprint(x))
+		}
+		what = "to run `" + truncate(strings.Join(parts, " "), 200) + "`"
+	default:
+		if strings.Contains(method, "ileChange") || method == "applyPatchApproval" {
+			what = "to change files"
+			if p.GrantRoot != "" {
+				what += " under " + p.GrantRoot
+			}
+		} else if strings.Contains(method, "permissions") {
+			what = "extra permissions"
+		}
+	}
+	if p.Reason != "" {
+		what += " (" + truncate(p.Reason, 200) + ")"
+	}
+	return what
+}
+
+// watch keeps reading until the thread's turn completes (or the deadline), answering Codex's requests meanwhile.
+func (c *codexClient) watch(threadID string, until time.Time) {
+	_ = c.ws.SetReadDeadline(until)
+	_ = c.ws.SetWriteDeadline(until)
+	for {
+		var m codexMsg
+		if err := c.ws.ReadJSON(&m); err != nil {
+			return
+		}
+		if m.Method != "" && m.ID != nil {
+			c.answerServer(m)
+			continue
+		}
+		if m.Method == "turn/completed" {
+			var p struct {
+				ThreadID string `json:"threadId"`
+			}
+			if json.Unmarshal(m.Params, &p) == nil && (p.ThreadID == "" || p.ThreadID == threadID) {
+				return
+			}
+		}
 	}
 }
 
@@ -169,15 +262,28 @@ func (c *codexClient) slackThread(ctx context.Context, name string) (string, err
 	return res.Thread.ID, nil
 }
 
-// sendToCodex starts a turn with body on the named thread. The turn carries on in the daemon after we hang up.
-func sendToCodex(threadName, body string) error {
+// codexWatchFor is how long the bridge stays on a turn it started, to answer approval requests.
+const codexWatchFor = 30 * time.Minute
+
+// sendToCodex starts a turn with body on the named thread. The bridge stays connected until the turn completes, to
+// decline any approval it asks for and report it through onApproval (nil: just decline).
+//
+// The approval policy is Codex's own config (what Ed runs), unless SLACK_CODEX_APPROVAL_POLICY sets one for Slack
+// turns: untrusted, on-request or never.
+func sendToCodex(threadName, body string, onApproval func(what string)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	c, err := dialCodex(ctx)
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	c.onApproval = onApproval
+	watching := false
+	defer func() {
+		if !watching {
+			c.Close()
+		}
+	}()
 	id, err := c.slackThread(ctx, threadName)
 	if err != nil {
 		return err
@@ -194,8 +300,18 @@ func sendToCodex(threadName, body string) error {
 	if m := os.Getenv("SLACK_CODEX_MODEL"); m != "" {
 		params["model"] = m
 	}
-	_, err = c.call(ctx, "turn/start", params)
-	return err
+	if p := os.Getenv("SLACK_CODEX_APPROVAL_POLICY"); p != "" {
+		params["approvalPolicy"] = p
+	}
+	if _, err = c.call(ctx, "turn/start", params); err != nil {
+		return err
+	}
+	watching = true
+	go func() {
+		defer c.Close()
+		c.watch(id, time.Now().Add(codexWatchFor))
+	}()
+	return nil
 }
 
 // activeTurn returns the id of the thread's in-progress turn, or "".
