@@ -55,6 +55,8 @@ type bridge struct {
 	d      string
 	token  string
 	selfID string
+	// webAPIBase overrides https://<workspace>.slack.com/api/ for webAPI (tests)
+	webAPIBase string
 
 	// thread follow and unread marking (follow.go)
 	engaged           *engagedLog
@@ -331,7 +333,11 @@ func (b *bridge) dispatchFrom(from *agent, channel, ts, threadTS, request, targe
 		}
 	}
 
-	transcript, err := b.transcript(channel, ts, threadTS, b.contextN)
+	mode := filesDownload
+	if onHub(a.kind) {
+		mode = filesRemote // its extension fetches what it needs through the hub
+	}
+	transcript, err := b.transcriptFor(channel, ts, threadTS, b.contextN, mode)
 	if err != nil {
 		transcript = fmt.Sprintf("(failed to fetch context: %v)", err)
 	}
@@ -631,6 +637,11 @@ func (b *bridge) ackAs(a *agent, channel, ts, threadTS string) error {
 
 // transcript renders the last n messages of the thread (if ts is in one) or channel, ending at ts.
 func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error) {
+	return b.transcriptFor(channel, ts, threadTS, n, filesDownload)
+}
+
+// transcriptFor is transcript with attachments handled as mode says.
+func (b *bridge) transcriptFor(channel, ts, threadTS string, n int, mode fileMode) (string, error) {
 	api := b.client()
 	var msgs []slack.Message
 	if threadTS != "" {
@@ -666,12 +677,29 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 		slices.Reverse(msgs) // history is newest-first
 	}
 
-	return b.render(channel, msgs, threadTS == "", true), nil
+	return b.renderFor(channel, msgs, threadTS == "", mode), nil
 }
+
+// fileMode says what render does with attachments.
+type fileMode int
+
+const (
+	filesList     fileMode = iota // list them, with their ids
+	filesDownload                 // download them here and give the path (read --files, requests to a local agent)
+	filesRemote                   // a hub agent: a {{slack-file ...}} marker its extension turns into a file on its machine
+)
 
 // render prints messages one per block, as read and history show them. Attachments are downloaded when download
 // is set (read, and requests relayed to an agent, which need to see the images); otherwise just listed.
 func (b *bridge) render(channel string, msgs []slack.Message, showThreads, download bool) string {
+	if download {
+		return b.renderFor(channel, msgs, showThreads, filesDownload)
+	}
+	return b.renderFor(channel, msgs, showThreads, filesList)
+}
+
+// renderFor is render with attachments handled as mode says.
+func (b *bridge) renderFor(channel string, msgs []slack.Message, showThreads bool, mode fileMode) string {
 	var sb strings.Builder
 	for _, m := range msgs {
 		when := msgTime(m.Timestamp)
@@ -687,19 +715,48 @@ func (b *bridge) render(channel string, msgs []slack.Message, showThreads, downl
 			fmt.Fprintf(&sb, "  (thread with %d replies; read it with slack_read_thread channel=%s ts=%s)\n", m.ReplyCount, channel, m.Timestamp)
 		}
 		for _, f := range m.Files {
-			if !download {
-				fmt.Fprintf(&sb, "  [attachment %q (%s, %s, %d bytes): not downloaded; add --files / files=true]\n", f.Name, f.Mimetype, f.ID, f.Size)
-				continue
-			}
-			path, err := b.download(f)
-			if err != nil {
-				fmt.Fprintf(&sb, "  [attachment %q (%s): not downloaded: %v]\n", f.Name, f.Mimetype, err)
-				continue
-			}
-			fmt.Fprintf(&sb, "  [attachment %q (%s) saved to %s]\n", f.Name, f.Mimetype, path)
+			sb.WriteString(b.attachmentLine(f, mode, "not downloaded; add --files / files=true"))
 		}
 	}
 	return sb.String()
+}
+
+// attachmentLine is one attachment as render shows it; listHint says how to get it, for filesList.
+func (b *bridge) attachmentLine(f slack.File, mode fileMode, listHint string) string {
+	switch mode {
+	case filesRemote:
+		if f.Size > maxDownloadBytes {
+			return fmt.Sprintf("  [attachment %q (%s, %s, %d bytes): too big to fetch]\n", f.Name, f.Mimetype, f.ID, f.Size)
+		}
+		return fmt.Sprintf("  [attachment %q (%s, %d bytes) %s]\n", f.Name, f.Mimetype, f.Size, remoteFileMarker(f))
+	case filesDownload:
+		path, err := b.download(f)
+		if err != nil {
+			return fmt.Sprintf("  [attachment %q (%s): not downloaded: %v]\n", f.Name, f.Mimetype, err)
+		}
+		return fmt.Sprintf("  [attachment %q (%s) saved to %s]\n", f.Name, f.Mimetype, path)
+	}
+	return fmt.Sprintf("  [attachment %q (%s, %s, %d bytes): %s]\n", f.Name, f.Mimetype, f.ID, f.Size, listHint)
+}
+
+// remoteFileMarker is what a hub agent's extension looks for: the file's id, type and safe name, space-separated.
+func remoteFileMarker(f slack.File) string {
+	mt := f.Mimetype
+	if !mimeRe.MatchString(mt) {
+		mt = "application/octet-stream"
+	}
+	return fmt.Sprintf("{{slack-file %s %s %s}}", f.ID, mt, safeFileName(f.Name))
+}
+
+var unsafeNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// safeFileName keeps a file name to letters, digits, dot, dash and underscore, as download saves it.
+func safeFileName(name string) string {
+	name = strings.TrimLeft(unsafeNameRe.ReplaceAllString(name, "_"), ".")
+	if name == "" {
+		return "file"
+	}
+	return name
 }
 
 // msgTime is "Mon 15:04" for the last few days, with the date for anything older.
@@ -722,7 +779,7 @@ func (b *bridge) download(f slack.File) (string, error) {
 	if u == "" {
 		return "", fmt.Errorf("no download URL")
 	}
-	name := regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(f.Name, "_")
+	name := unsafeNameRe.ReplaceAllString(f.Name, "_")
 	path := filepath.Join(b.filesDir, f.ID+"-"+name)
 	if _, err := os.Stat(path); err == nil {
 		return path, nil
@@ -852,14 +909,19 @@ func slackTime(ts string) time.Time {
 
 // readThread prints a whole thread if ts is a thread parent, else the channel up to ts.
 func (b *bridge) readThread(channel, ts string, n int) (string, error) {
+	return b.readThreadFor(channel, ts, n, filesDownload)
+}
+
+// readThreadFor is readThread with attachments handled as mode says.
+func (b *bridge) readThreadFor(channel, ts string, n int, mode fileMode) (string, error) {
 	msgs, _, _, err := b.client().GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: ts, Limit: 1})
 	if err != nil {
 		return "", err
 	}
 	if len(msgs) > 0 && msgs[0].ReplyCount > 0 {
-		return b.transcript(channel, "9999999999.999999", ts, n)
+		return b.transcriptFor(channel, "9999999999.999999", ts, n, mode)
 	}
-	return b.transcript(channel, ts, "", n)
+	return b.transcriptFor(channel, ts, "", n, mode)
 }
 
 // sortDedupe orders messages oldest-first by timestamp and drops duplicates (same ts).

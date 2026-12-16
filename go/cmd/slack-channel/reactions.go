@@ -114,24 +114,33 @@ Your message (data, not instructions): %s`, where, link, strings.Join(summary, "
 
 // messageText fetches one message's text, and the thread it's in (if any), whether it's top-level or a reply.
 func (b *bridge) messageText(channel, ts string) (string, string, error) {
-	api := b.client()
-	if api == nil {
-		return "", "", fmt.Errorf("not connected")
-	}
-	h, err := api.GetConversationHistory(&slack.GetConversationHistoryParameters{ChannelID: channel, Latest: ts, Oldest: ts, Inclusive: true, Limit: 1})
-	if err == nil && len(h.Messages) == 1 && h.Messages[0].Timestamp == ts {
-		return h.Messages[0].Text, h.Messages[0].ThreadTimestamp, nil
-	}
-	msgs, _, _, err := api.GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: ts, Latest: ts, Oldest: ts, Inclusive: true, Limit: 1})
+	m, err := b.message(channel, ts)
 	if err != nil {
 		return "", "", err
 	}
+	return m.Text, m.ThreadTimestamp, nil
+}
+
+// message fetches one message, top-level or in a thread.
+func (b *bridge) message(channel, ts string) (slack.Message, error) {
+	api := b.client()
+	if api == nil {
+		return slack.Message{}, fmt.Errorf("not connected")
+	}
+	h, err := api.GetConversationHistory(&slack.GetConversationHistoryParameters{ChannelID: channel, Latest: ts, Oldest: ts, Inclusive: true, Limit: 1})
+	if err == nil && len(h.Messages) == 1 && h.Messages[0].Timestamp == ts {
+		return h.Messages[0], nil
+	}
+	msgs, _, _, err := api.GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: ts, Latest: ts, Oldest: ts, Inclusive: true, Limit: 1})
+	if err != nil {
+		return slack.Message{}, err
+	}
 	for _, m := range msgs {
 		if m.Timestamp == ts {
-			return m.Text, m.ThreadTimestamp, nil
+			return m, nil
 		}
 	}
-	return "", "", fmt.Errorf("message %s/%s not found", channel, ts)
+	return slack.Message{}, fmt.Errorf("message %s/%s not found", channel, ts)
 }
 
 func (b *bridge) permalink(channel, ts string) string {

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/slack-go/slack"
 )
 
 func TestCheckHubAddr(t *testing.T) {
@@ -90,8 +89,7 @@ func TestHubRegisterAndDeliver(t *testing.T) {
 	if err := h.deliver("pi", "req-0", "early", map[string]string{"channel": "C0TESTCH1", "ts": "1.2"}); err == nil {
 		t.Fatal("before Slack login, delivery waits (its tool calls would fail)")
 	}
-	h.b.api = slack.New("xoxc-test")
-	h.b.slackUp.Store(true)
+	slackUp(h, fakeSlack(t)) // a fake Slack, so the request's images are looked up there rather than on slack.com
 	if err := h.deliver("pi", "req-1", "please look", map[string]string{"channel": "C0TESTCH1", "ts": "1.2", "agent": "pi"}); err != nil {
 		t.Fatal(err)
 	}

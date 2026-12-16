@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/slack-go/slack"
 )
 
 // Thread follow: once Claude has replied in a thread, your later messages in that thread reach it without the
@@ -143,6 +146,12 @@ func tsBefore(ts string) string {
 
 // webAPI calls a Slack web API method the slack-go client doesn't wrap, with the same token and cookie.
 func (b *bridge) webAPI(method string, form url.Values) error {
+	return b.webAPIInto(method, form, nil)
+}
+
+// webAPIInto is webAPI that also decodes the response into out (when not nil). A 429 comes back as slack-go's
+// RateLimitedError, so withRetry waits it out.
+func (b *bridge) webAPIInto(method string, form url.Values, out any) error {
 	b.mu.RLock()
 	token, d := b.token, b.d
 	b.mu.RUnlock()
@@ -150,7 +159,11 @@ func (b *bridge) webAPI(method string, form url.Values) error {
 		return fmt.Errorf("%s: not logged in", method)
 	}
 	form.Set("token", token)
-	req, err := http.NewRequest("POST", "https://"+b.workspace+".slack.com/api/"+method, strings.NewReader(form.Encode()))
+	base := b.webAPIBase
+	if base == "" {
+		base = "https://" + b.workspace + ".slack.com/api/"
+	}
+	req, err := http.NewRequest("POST", base+method, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -160,15 +173,28 @@ func (b *bridge) webAPI(method string, form url.Values) error {
 		return err
 	}
 	defer resp.Body.Close()
-	var out struct {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		after, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return &slack.RateLimitedError{RetryAfter: time.Duration(max(after, 1)) * time.Second}
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
+	var status struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(body, &status); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
-	if !out.OK {
-		return fmt.Errorf("%s: %s", method, out.Error)
+	if !status.OK {
+		return fmt.Errorf("%s: %s", method, status.Error)
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
 	}
 	return nil
 }
