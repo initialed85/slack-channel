@@ -784,18 +784,27 @@ func (b *bridge) download(f slack.File) (string, error) {
 	if _, err := os.Stat(path); err == nil {
 		return path, nil
 	}
-	tmp := path + ".part"
-	out, err := os.Create(tmp)
+	// a temp file of its own, so two processes fetching the same file at once (the daemon and a read, say) don't
+	// share one .part and fail each other's rename
+	out, err := os.CreateTemp(b.filesDir, f.ID+"-*.part")
 	if err != nil {
 		return "", err
 	}
+	tmp := out.Name()
 	err = b.client().GetFile(u, out)
 	out.Close()
 	if err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
-	return path, os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		if _, statErr := os.Stat(path); statErr == nil {
+			return path, nil // someone else finished it first
+		}
+		return "", err
+	}
+	return path, nil
 }
 
 func (b *bridge) userName(id string) string {
