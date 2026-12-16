@@ -10,8 +10,8 @@ package main
 //	SLACK_CHANNEL_AGENT_TOKENS=pi=<token>,...    one token per agent kind; an agent without one can't register
 //
 // Authority: an agent here is an assistant acting for you, never you. It can read what your Slack can read, but it
-// can only post (say) or react in a thread that was delivered to it, so a compromised node can't speak as you
-// anywhere else. The registration shape {kind, name} leaves room for several instances of a kind later; for now
+// can only post (say) or react in a thread that was delivered to it, or in your own private DM (SLACK_LOOK_CHANNEL),
+// so a compromised node can't speak as you anywhere other people read. The registration shape {kind, name} leaves room for several instances of a kind later; for now
 // there's one connection per kind, and a newer one replaces the old.
 
 import (
@@ -346,8 +346,13 @@ func (h *hub) grantLocked(kind, key string) time.Time {
 	return now
 }
 
-// granted says whether kind may post or react in channel/thread: only where a request was delivered to it.
+// granted says whether kind may post or react in channel/thread: where a request was delivered to it, or anywhere in
+// the owner's own private DM (SLACK_LOOK_CHANNEL), which only the owner can see. That lets an agent start a thread
+// there (e.g. to reach another agent) without opening any channel other people read.
 func (h *hub) granted(kind, channel, thread string) bool {
+	if h.b != nil && h.b.lookChannel != "" && channel == h.b.lookChannel {
+		return true
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t, ok := h.grants[kind][channel+"/"+thread]
