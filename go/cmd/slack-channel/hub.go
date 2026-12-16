@@ -16,10 +16,12 @@ package main
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +70,10 @@ type hub struct {
 	mu     sync.Mutex
 	conns  map[string]*hubConn             // kind -> live connection
 	grants map[string]map[string]time.Time // kind -> "channel/thread" -> when delivered
+
+	// grantsPath, when set, is where grants are kept across daemon restarts (a restart used to drop them all, so an
+	// agent that already had a thread in hand could no longer post or react in it)
+	grantsPath string
 }
 
 func parseTokens(s string) map[string]string {
@@ -109,6 +115,10 @@ func startHub(b *bridge) (*hub, error) {
 		return nil, err
 	}
 	h := &hub{b: b, tokens: parseTokens(os.Getenv("SLACK_CHANNEL_AGENT_TOKENS")), conns: map[string]*hubConn{}, grants: map[string]map[string]time.Time{}}
+	if b != nil && b.stateDir != "" {
+		h.grantsPath = filepath.Join(b.stateDir, "hub-grants.json")
+		h.loadGrants()
+	}
 	if len(h.tokens) == 0 {
 		return nil, fmt.Errorf("SLACK_CHANNEL_HUB_ADDR is set but SLACK_CHANNEL_AGENT_TOKENS has no tokens, so no agent could register")
 	}
@@ -290,6 +300,7 @@ func (h *hub) grantAll(kind string, targets [][2]string) func() {
 		}
 		mine[k] = h.grantLocked(kind, k)
 	}
+	h.saveGrantsLocked()
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -303,6 +314,7 @@ func (h *hub) grantAll(kind string, targets [][2]string) func() {
 				h.grants[kind][k] = at
 			}
 		}
+		h.saveGrantsLocked()
 	}
 }
 
@@ -316,6 +328,7 @@ func (h *hub) grant(kind, channel, thread string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.grantLocked(kind, channel+"/"+thread)
+	h.saveGrantsLocked()
 }
 
 // grantLocked grants key ("channel/thread") and returns the time it set. Caller holds h.mu.
@@ -509,4 +522,55 @@ func hubHowTo(owner string, meta map[string]string) string {
 - When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
 - If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; action=react emoji=cat2 on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
 		owner, ch, th, name, meta["channel_name"], meta["agent"], reactCh, reactTS, who)
+}
+
+// loadGrants reads the grants a previous daemon left, dropping any past grantTTL. A missing or unreadable file just
+// means starting with none, as before.
+func (h *hub) loadGrants() {
+	raw, err := os.ReadFile(h.grantsPath)
+	if err != nil {
+		return
+	}
+	var saved map[string]map[string]time.Time
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		logf("hub: ignoring %s: %v", h.grantsPath, err)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for kind, keys := range saved {
+		for k, at := range keys {
+			if time.Since(at) > grantTTL {
+				continue
+			}
+			if h.grants[kind] == nil {
+				h.grants[kind] = map[string]time.Time{}
+			}
+			h.grants[kind][k] = at
+			n++
+		}
+	}
+	logf("hub: restored %d grants from %s", n, h.grantsPath)
+}
+
+// saveGrantsLocked writes the grants out (to a temp file, then renamed, so a crash never leaves half a file).
+// Caller holds h.mu. Failures are logged, not returned: grants still work in memory.
+func (h *hub) saveGrantsLocked() {
+	if h.grantsPath == "" {
+		return
+	}
+	raw, err := json.Marshal(h.grants)
+	if err != nil {
+		logf("hub: saving grants: %v", err)
+		return
+	}
+	tmp := h.grantsPath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		logf("hub: saving grants: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, h.grantsPath); err != nil {
+		logf("hub: saving grants: %v", err)
+	}
 }
