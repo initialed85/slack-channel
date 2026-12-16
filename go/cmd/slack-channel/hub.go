@@ -138,13 +138,18 @@ var hubUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
+// hubReadLimit is the largest message an agent may send: an upload of maxHubUpload decoded bytes arrives base64'd
+// (4/3 the size) inside JSON, so this leaves room for that plus the envelope. It was 4 MiB, which refused any upload
+// over about 3 MB.
+const hubReadLimit = maxHubUpload*4/3 + 1<<20
+
 func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request) {
 	ws, err := hubUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer ws.Close()
-	ws.SetReadLimit(4 << 20)
+	ws.SetReadLimit(hubReadLimit)
 
 	// the first message must be a valid registration, promptly
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
