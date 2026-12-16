@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -697,6 +698,7 @@ type searchOpts struct {
 	after  string // a date Slack's search understands (YYYY-MM-DD)
 	before string
 	limit  int
+	files  fileMode // how matches' attachments show: listed (the CLI), or marked for a hub agent
 }
 
 func parseSearchArgs(args []string) (searchOpts, error) {
@@ -804,11 +806,9 @@ func (b *bridge) search(o searchOpts) (string, error) {
 	var sb strings.Builder
 	got := 0
 	for page := 1; got < limit; page++ {
-		var res *slack.SearchMessages
+		var res *searchResult
 		err := withRetry(func() (err error) {
-			res, err = b.client().SearchMessages(query, slack.SearchParameters{
-				Sort: "timestamp", SortDirection: "desc", Count: min(100, limit), Page: page,
-			})
+			res, err = b.searchMessages(query, min(100, limit), page)
 			return err
 		})
 		if err != nil {
@@ -840,10 +840,37 @@ func (b *bridge) search(o searchOpts) (string, error) {
 			}
 			fmt.Fprintf(&sb, "\n%s\n[%s] %s %s ts=%s %s: %s\n", m.Permalink, slackTime(m.Timestamp).Local().Format("Mon 2 Jan 2006 15:04"),
 				where, m.Channel.ID, m.Timestamp, who, b.resolveMentions(m.Text))
+			for _, f := range m.Files {
+				sb.WriteString(b.attachmentLine(f, o.files, "not downloaded; read the message with --files / files=true to get it"))
+			}
 		}
 		if done || len(res.Matches) == 0 || page >= res.Paging.Pages {
 			break
 		}
 	}
 	return sb.String(), nil
+}
+
+// searchMatch is a search hit with its attachments, which slack-go's SearchMessage leaves out.
+type searchMatch struct {
+	slack.SearchMessage
+	Files []slack.File `json:"files"`
+}
+
+type searchResult struct {
+	Matches []searchMatch `json:"matches"`
+	Paging  slack.Paging  `json:"paging"`
+	Total   int           `json:"total"`
+}
+
+// searchMessages is one page of search.messages, newest first, called directly so the matches keep their files.
+func (b *bridge) searchMessages(query string, count, page int) (*searchResult, error) {
+	var out struct {
+		Messages searchResult `json:"messages"`
+	}
+	form := url.Values{"query": {query}, "sort": {"timestamp"}, "sort_dir": {"desc"}, "count": {strconv.Itoa(count)}, "page": {strconv.Itoa(page)}, "highlight": {"false"}}
+	if err := b.webAPIInto("search.messages", form, &out); err != nil {
+		return nil, err
+	}
+	return &out.Messages, nil
 }

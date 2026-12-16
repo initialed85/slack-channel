@@ -44,6 +44,8 @@ type hubMsg struct {
 	Error   string            `json:"error,omitempty"`   // result / error
 	Meta    map[string]string `json:"meta,omitempty"`    // request
 	Version string            `json:"version,omitempty"` // registered
+	Files   []hubFile         `json:"files,omitempty"`   // request: the images on the message it's about
+	File    *hubFile          `json:"file,omitempty"`    // result of the file tool
 }
 
 type hubConn struct {
@@ -215,11 +217,17 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request) {
 		switch m.Type {
 		case "call":
 			go func(m hubMsg) {
-				text, err := h.call(a, m.Tool, m.Args)
-				res := hubMsg{Type: "result", ID: m.ID, Text: text}
-				if err != nil {
-					res.Error = err.Error()
+				var res hubMsg
+				if m.Tool == "file" {
+					res = h.fileResult(m.Args)
+				} else {
+					text, err := h.call(a, m.Tool, m.Args)
+					res = hubMsg{Text: text}
+					if err != nil {
+						res.Error = err.Error()
+					}
 				}
+				res.Type, res.ID = "result", m.ID
 				_ = c.send(res)
 			}(m)
 		case "ping":
@@ -252,8 +260,9 @@ func (h *hub) deliver(kind, id, content string, meta map[string]string) error {
 	}
 	// grant before sending, so an agent that answers at once isn't refused; undo it if the send fails (the request
 	// stays in the inbox and is granted again when it goes)
+	images := h.b.requestImages(meta) // before the grant: this can take a while
 	undo := h.grantAll(kind, targets)
-	if err := c.send(hubMsg{Type: "request", ID: id, Text: content, Meta: meta}); err != nil {
+	if err := c.send(hubMsg{Type: "request", ID: id, Text: content, Meta: meta, Files: images}); err != nil {
 		undo()
 		return err
 	}
@@ -419,7 +428,7 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return b.readThread(ch, hubArg(args, "ts"), limit(50))
+		return b.readThreadFor(ch, hubArg(args, "ts"), limit(50), filesRemote)
 	case "history":
 		ch, err := channel()
 		if err != nil {
@@ -445,14 +454,14 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		out := b.render(ch, msgs, true, false) // a remote agent can't open local files anyway
+		out := b.renderFor(ch, msgs, true, filesRemote) // a remote agent can't open local files; its extension fetches them
 		if truncated {
 			out += "\n" + truncationNote(len(msgs)) + "\n"
 		}
 		return out, nil
 	case "search":
 		return b.search(searchOpts{query: hubArg(args, "query"), in: hubArg(args, "in"), from: hubArg(args, "from"),
-			after: hubArg(args, "after"), before: hubArg(args, "before"), limit: limit(20)})
+			after: hubArg(args, "after"), before: hubArg(args, "before"), limit: limit(20), files: filesRemote})
 	case "channel":
 		hits, err := b.findChannels(hubArg(args, "name"))
 		return formatChannels(hits, 20), err
@@ -460,7 +469,16 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		hits, err := b.findUsers(hubArg(args, "query"))
 		return formatUsers(hits, 20), err
 	}
-	return "", fmt.Errorf("unknown tool %q (say, upload, react, read, history, search, channel, user)", tool)
+	return "", fmt.Errorf("unknown tool %q (say, upload, react, read, history, search, channel, user, file)", tool)
+}
+
+// fileResult runs the file tool: one attachment's bytes, by id. Read-only, like read and history, so no grant.
+func (h *hub) fileResult(args map[string]any) hubMsg {
+	f, err := h.b.fileByID(hubArg(args, "id"))
+	if err != nil {
+		return hubMsg{Error: err.Error()}
+	}
+	return hubMsg{Text: fmt.Sprintf("%s %q (%s, %d bytes)", f.ID, f.Name, f.Mime, len(f.Data)), File: &f}
 }
 
 // hubHowTo is the reply footer for an agent on the hub: it calls the slack tool, not the CLI.
@@ -481,7 +499,7 @@ func hubHowTo(owner string, meta map[string]string) string {
 %[9]s
 - Reply with the slack tool: action=say channel=%[2]s thread_ts=%[3]s text=... (posts as %[1]s, marked as %[4]s; everyone in %[5]s sees it, so keep it short). They answer with "@%[6]s ..." in the same thread.
 - Attach a file (image, PDF...): action=upload channel=%[2]s thread_ts=%[3]s path=<local file> comment=... Never put files on outside hosts (catbox etc.).
-- More context: action=read channel=%[2]s ts=%[3]s (also history, search, channel, user)
+- More context: action=read channel=%[2]s ts=%[3]s (also history, search, channel, user). Images there are saved on your machine for you; any attachment's id (F...) works with action=file id=F... dir=<folder> to save it where you need it.
 - When finished: action=react channel=%[7]s ts=%[8]s emoji=+1 (or "question" if you're blocked on them)
 - When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
 - If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; action=react emoji=cat2 on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
