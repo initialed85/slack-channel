@@ -694,8 +694,17 @@ func (b *bridge) editAs(a *agent, channel, ts, text string) error {
 // something you wrote. It refuses anyone else's message and any agent post (so it can't turn a marked post into one
 // that looks human-typed), still breaks agent @-tags so the edit wakes nobody, and appends old and new text to
 // plain-edits.log in the state dir before it touches Slack.
-func (b *bridge) editPlain(channel, ts, text string) error {
-	m, err := b.message(channel, ts)
+//
+// A thread reply isn't in conversations.history, and conversations.replies wants the thread's root, so pass it as
+// threadTS for one (empty for a top-level message).
+func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
+	var m slack.Message
+	var err error
+	if threadTS != "" && threadTS != ts {
+		m, err = b.reply(channel, threadTS, ts)
+	} else {
+		m, err = b.message(channel, ts)
+	}
 	if err != nil {
 		return err
 	}
@@ -706,11 +715,37 @@ func (b *bridge) editPlain(channel, ts, text string) error {
 		return fmt.Errorf("--plain won't edit an agent post: it would turn a marked post into one that looks typed by you")
 	}
 	text = b.defuse(stripReplyPrefix(text))
+	if isAgentPost(text) || b.postedBy(text) != nil {
+		return fmt.Errorf("--plain won't write text that starts with an agent marker")
+	}
+	for _, a := range b.agentList() {
+		if b.matchAgentTrigger(a, text) != nil || b.ownerAddresses(a.kind, text) {
+			return fmt.Errorf("--plain won't write text that addresses %s (it would wake it)", a.name)
+		}
+	}
 	if err := b.auditPlainEdit(channel, ts, m.Text, text); err != nil {
 		return fmt.Errorf("audit log: %w (nothing edited)", err)
 	}
 	_, _, _, err = b.client().UpdateMessage(channel, ts, slack.MsgOptionText(text, false))
 	return err
+}
+
+// reply fetches one message from the thread rooted at threadTS.
+func (b *bridge) reply(channel, threadTS, ts string) (slack.Message, error) {
+	api := b.client()
+	if api == nil {
+		return slack.Message{}, fmt.Errorf("not connected")
+	}
+	msgs, _, _, err := api.GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: threadTS, Latest: ts, Oldest: ts, Inclusive: true, Limit: 2})
+	if err != nil {
+		return slack.Message{}, err
+	}
+	for _, m := range msgs {
+		if m.Timestamp == ts {
+			return m, nil
+		}
+	}
+	return slack.Message{}, fmt.Errorf("message %s/%s not found in thread %s", channel, ts, threadTS)
 }
 
 func (b *bridge) auditPlainEdit(channel, ts, oldText, newText string) error {

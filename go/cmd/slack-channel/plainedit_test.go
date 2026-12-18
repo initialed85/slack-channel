@@ -26,6 +26,12 @@ func plainSlack(t *testing.T, msgs map[string][2]string, updates *[]string) *htt
 				list = append(list, map[string]any{"type": "message", "ts": r.Form.Get("latest"), "user": m[0], "text": m[1]})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": list})
+		case "/conversations.replies":
+			list := []any{}
+			if r.Form.Get("ts") == "9.0" {
+				list = append(list, map[string]any{"type": "message", "ts": "9.1", "thread_ts": "9.0", "user": "UME", "text": "a reply"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": list})
 		case "/chat.update":
 			*updates = append(*updates, r.Form.Get("text"))
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "channel": r.Form.Get("channel"), "ts": r.Form.Get("ts")})
@@ -50,21 +56,33 @@ func TestEditPlain(t *testing.T) {
 	b.agents = []*agent{{kind: "claude", name: "Claude", prefix: replyPrefix, trigger: b.trigger}, {kind: "bot", name: "Bot", prefix: "Bot: ", trigger: regexp.MustCompile(`(?i)@bot\b`)}}
 	b.api = slack.New("xoxc-test", slack.OptionAPIURL(srv.URL+"/"))
 
-	if err := b.editPlain("C1", "1.1", "Knock knock. @claude who's there?"); err != nil {
+	if err := b.editPlain("C1", "1.1", "", "Knock knock. @claude who's there?"); err != nil {
 		t.Fatal(err)
 	}
 	if len(updates) != 1 || isAgentPost(updates[0]) || strings.Contains(updates[0], " @claude") || !strings.HasPrefix(updates[0], "Knock knock.") {
 		t.Fatalf("want one unmarked, defused edit, got %q", updates)
 	}
-	if err := b.editPlain("C1", "2.2", "x"); err == nil {
+	if err := b.editPlain("C1", "2.2", "", "x"); err == nil {
 		t.Fatal("edited someone else's message")
 	}
-	if err := b.editPlain("C1", "3.3", "x"); err == nil {
+	if err := b.editPlain("C1", "3.3", "", "x"); err == nil {
 		t.Fatal("turned an agent post into a plain one")
 	}
-	if err := b.editPlain("C1", "4.4", "x"); err == nil {
+	if err := b.editPlain("C1", "4.4", "", "x"); err == nil {
 		t.Fatal("turned a custom-prefixed agent post into a plain one")
 	}
+	for _, bad := range []string{"Bot: hello", "<@UME>'s claude, ping"} {
+		if err := b.editPlain("C1", "1.1", "", bad); err == nil {
+			t.Fatalf("wrote %q, which is marked or wakes an agent", bad)
+		}
+	}
+	if len(updates) != 1 {
+		t.Fatalf("refused edits still reached Slack: %q", updates)
+	}
+	if err := b.editPlain("C1", "9.1", "9.0", "a better reply"); err != nil || len(updates) != 2 {
+		t.Fatalf("thread reply: %v, %q", err, updates)
+	}
+	updates = updates[:1]
 	if len(updates) != 1 {
 		t.Fatalf("refused edits still reached Slack: %q", updates)
 	}
@@ -73,7 +91,7 @@ func TestEditPlain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rec map[string]string
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(log))), &rec); err != nil || rec["old"] != "something I regret" || rec["ts"] != "1.1" {
+	if err := json.Unmarshal([]byte(strings.SplitN(string(log), "\n", 2)[0]), &rec); err != nil || rec["old"] != "something I regret" || rec["ts"] != "1.1" {
 		t.Fatalf("audit log: %s (%v)", log, err)
 	}
 }

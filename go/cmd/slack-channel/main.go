@@ -376,12 +376,19 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		}
 	}
 	// --plain: edit rewrites one of your own human-typed messages without the agent marker (logged; see editPlain)
-	plain := false
+	// --thread <root ts>: with --plain, the thread a reply is in (Slack can't look a reply up without it)
+	plain, plainThread := false, ""
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--plain" && cmd == "edit" {
 			plain = true
 			args = append(args[:i:i], args[i+1:]...)
-			break
+			i--
+			continue
+		}
+		if args[i] == "--thread" && cmd == "edit" && i+1 < len(args) {
+			plainThread = args[i+1]
+			args = append(args[:i:i], args[i+2:]...)
+			i--
 		}
 	}
 	// --dry-run: say prints what it would post (mentions resolved) and posts nothing
@@ -510,7 +517,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 			if as != b.agent("claude") {
 				return fmt.Errorf("--plain posts no marker, so --as means nothing with it")
 			}
-			return b.editPlain(ch, ts, resolved)
+			return b.editPlain(ch, ts, plainThread, resolved)
 		}
 		return b.editAs(as, ch, ts, resolved)
 	case "delete":
