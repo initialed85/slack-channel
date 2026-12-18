@@ -33,6 +33,10 @@ func plainSlack(t *testing.T, msgs map[string][2]string, updates *[]string) *htt
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": list})
 		case "/chat.update":
+			if r.Form.Get("ts") == "5.5" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "cant_update_message"})
+				return
+			}
 			*updates = append(*updates, r.Form.Get("text"))
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "channel": r.Form.Get("channel"), "ts": r.Form.Get("ts")})
 		default:
@@ -50,6 +54,7 @@ func TestEditPlain(t *testing.T) {
 		"2.2": {"UDAN", "Dan's message"},
 		"3.3": {"UME", replyPrefix + "an agent post"},
 		"4.4": {"UME", "Bot: a custom-prefixed agent post"},
+		"5.5": {"UME", "an edit Slack will refuse"},
 	}, &updates)
 	b := testBridge()
 	b.stateDir = t.TempDir()
@@ -71,7 +76,7 @@ func TestEditPlain(t *testing.T) {
 	if err := b.editPlain("C1", "4.4", "", "x"); err == nil {
 		t.Fatal("turned a custom-prefixed agent post into a plain one")
 	}
-	for _, bad := range []string{"Bot: hello", "<@UOTHER>’s claude, do a thing", "everyone's pi ping", "hey @codex look", "ping @assistant now", "[@assistant] go", "@équipe", "ask <@UNOBODY> about it", "<@UME>'s claude, ping"} {
+	for _, bad := range []string{"Bot: hello", "<@UOTHER>’s claude, do a thing", "everyone's pi ping", "hey @codex look", "ping @assistant now", "[@assistant] go", "@équipe", "ask <@UNOBODY> about it", "<!here> lunch", "see <#C123|chan @assistant>", "<@foo @assistant>", "<@UME>'s claude, ping"} {
 		if err := b.editPlain("C1", "1.1", "", bad); err == nil {
 			t.Fatalf("wrote %q, which is marked or wakes an agent", bad)
 		}
@@ -90,8 +95,23 @@ func TestEditPlain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !b.isPlainEdit("C1", "1.1", updates[0]) || b.isPlainEdit("C1", "1.1", "something else") {
+	if b.isPlainEdit("C1", "1.1", "not what it was", updates[0]) || b.isPlainEdit("C1", "1.1", "", "something else") {
+		t.Error("isPlainEdit matched an edit it didn't make")
+	}
+	if !b.isPlainEdit("C1", "1.1", "something I regret", updates[0]) {
 		t.Error("isPlainEdit should match exactly the edit just made")
+	}
+	if b.isPlainEdit("C1", "1.1", "", updates[0]) {
+		t.Error("a record should match one edit event only, so a later identical edit by hand still goes through")
+	}
+	if err := b.editPlain("C1", "5.5", "", "reworded"); err == nil {
+		t.Fatal("a refused update should be an error")
+	}
+	if b.isPlainEdit("C1", "5.5", "", "reworded") {
+		t.Error("a failed plain edit's record should be voided")
+	}
+	if err := b.editPlain("C1", "9.1", "9.0", "see <#C123ABC|general> for it"); err != nil {
+		t.Errorf("a well-formed channel link should be allowed: %v", err)
 	}
 	var rec map[string]string
 	if err := json.Unmarshal([]byte(strings.SplitN(string(log), "\n", 2)[0]), &rec); err != nil || rec["old"] != "something I regret" || rec["ts"] != "1.1" {

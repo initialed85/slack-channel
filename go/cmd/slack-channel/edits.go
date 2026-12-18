@@ -82,7 +82,7 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 	if oldText == newText && oldText != "" {
 		return // not a change to the text
 	}
-	if user == b.selfID && b.isPlainEdit(channel, ts, newText) {
+	if user == b.selfID && b.isPlainEdit(channel, ts, oldText, newText) {
 		return // edit --plain rewording your message on your say-so: nobody's request
 	}
 	_, wasDispatched := b.seen.Load(deliveredKey(channel, ts))
