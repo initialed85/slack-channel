@@ -353,7 +353,7 @@ func (h *hub) grantLocked(kind, key string) time.Time {
 // the owner's own private DM (SLACK_LOOK_CHANNEL), which only the owner can see. That lets an agent start a thread
 // there (e.g. to reach another agent) without opening any channel other people read.
 func (h *hub) granted(kind, channel, thread string) bool {
-	if h.b != nil && h.b.lookChannel != "" && channel == h.b.lookChannel {
+	if h.b != nil && h.b.lookChannel != "" && channel == h.b.lookChannel && !ownerOnly(kind) {
 		return true
 	}
 	h.mu.Lock()

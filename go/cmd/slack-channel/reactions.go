@@ -74,6 +74,9 @@ func (b *bridge) flushReactions(key string) {
 	if a == nil {
 		return // one of your own messages, not an agent's: reactions go only to the agent that posted
 	}
+	if ownerOnly(a.kind) {
+		return // only a typed @ reaches an owner-only agent, not reactions (anyone's) on its posts
+	}
 	b.deliver(reactionContent(b.channelName(rb.channel), b.permalink(rb.channel, rb.ts), strings.TrimPrefix(text, a.prefix), rb.by), map[string]string{
 		"channel":      rb.channel,
 		"ts":           rb.ts,

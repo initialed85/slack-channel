@@ -46,6 +46,13 @@ var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }
 // that isn't yours (augpi is a 6-year-old's).
 func ownerOnly(kind string) bool { return kind == "augpi" }
 
+func lookFor(kind, look string) string {
+	if ownerOnly(kind) {
+		return ""
+	}
+	return look
+}
+
 func loadAgents() ([]*agent, error) {
 	var out []*agent
 	for _, kind := range strings.Split(env("SLACK_CHANNEL_AGENTS", "claude"), ",") {
@@ -80,7 +87,12 @@ func buildAgent(kind string) (*agent, error) {
 			look = env("SLACK_LOOK_REACTION", look)
 			target = env("SLACK_DEFAULT_SESSION", target)
 		}
-		re, err := regexp.Compile(env(up+"TRIGGER", trigger))
+		if ownerOnly(kind) {
+			look = "" // no look reaction: only a typed @aug-pi reaches it
+		} else {
+			trigger = env(up+"TRIGGER", trigger) // owner-only agents keep their literal tag
+		}
+		re, err := regexp.Compile(trigger)
 		if err != nil {
 			return nil, fmt.Errorf("%sTRIGGER: %w", up, err)
 		}
@@ -95,7 +107,7 @@ func buildAgent(kind string) (*agent, error) {
 			kind: kind, name: d.name, trigger: re,
 			prefix: env(up+"PREFIX", ":robot_face: *"+d.name+":* "),
 			ack:    env(up+"ACK_REACTION", ack),
-			look:   env(up+"LOOK_REACTION", look),
+			look:   lookFor(kind, env(up+"LOOK_REACTION", look)),
 			follow: mode == "follow",
 			target: env(up+"TARGET", target),
 		}, nil

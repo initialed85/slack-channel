@@ -94,3 +94,27 @@ func TestAugPiHubToolsConfined(t *testing.T) {
 		t.Error("say in a thread it wasn't sent should be refused")
 	}
 }
+
+// Codex round 1: it's delivered over the hub; no trigger override, look reaction or look-DM shortcut.
+func TestAugPiHardening(t *testing.T) {
+	t.Setenv("SLACK_CHANNEL_AUGPI_TRIGGER", ".*")
+	t.Setenv("SLACK_CHANNEL_AUGPI_LOOK_REACTION", "eyes")
+	b, aug, _ := testAugPi(t)
+	if b.matchAgentTrigger(aug, "hello there") != nil {
+		t.Error("SLACK_CHANNEL_AUGPI_TRIGGER must be ignored")
+	}
+	if aug.look != "" {
+		t.Errorf("augpi has a look reaction %q", aug.look)
+	}
+	if err := b.deliverAgent("augpi", "1", "hi", map[string]string{"channel": "C1", "ts": "1.1"}); err == nil || strings.Contains(err.Error(), "no delivery") {
+		t.Errorf("augpi should go via the hub, got %v", err)
+	}
+	b.lookChannel = "D0LOOK"
+	h := &hub{b: b, conns: map[string]*hubConn{}, grants: map[string]map[string]time.Time{}}
+	if h.granted("augpi", "D0LOOK", "5.5") {
+		t.Error("the look DM must not be open to augpi")
+	}
+	if !h.granted("pi", "D0LOOK", "5.5") {
+		t.Error("the look DM stays open to Ed's own Pi")
+	}
+}
