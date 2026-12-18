@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/base64"
-	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -63,33 +62,6 @@ func TestHubUploadGrant(t *testing.T) {
 	args["mime_type"] = "nope"
 	if _, err := h.call(&agent{kind: "pi"}, "upload", args); err == nil || !strings.Contains(err.Error(), "mime_type") {
 		t.Errorf("bad mime: %v", err)
-	}
-}
-
-func TestRewriteAgentMentions(t *testing.T) {
-	resolve := func(name string) (string, error) {
-		switch strings.ToLower(name) {
-		case "dan":
-			return "U2UPG601H", nil
-		case "sam":
-			return "", fmt.Errorf("%q is ambiguous", name)
-		}
-		return "", fmt.Errorf("no user matches %q", name)
-	}
-	cases := map[string]string{
-		"@dan's claude, it's shipped":     "<@U2UPG601H>'s claude, it's shipped",
-		"hey @Dan’s agents and @dan's pi": "hey <@U2UPG601H>’s agents and <@U2UPG601H>'s pi",
-		"@sam's claude ambiguous":         "@sam's claude ambiguous",
-		"@nobody's claude unknown":        "@nobody's claude unknown",
-		"@everyone's claude broadcast":    "@everyone's claude broadcast",
-		"email a@dan's claude":            "email a@dan's claude",
-		"<@U2UPG601H>'s claude already":   "<@U2UPG601H>'s claude already",
-		"@dan's car":                      "@dan's car",
-	}
-	for in, want := range cases {
-		if got := rewriteAgentMentions(in, resolve); got != want {
-			t.Errorf("%q: got %q want %q", in, got, want)
-		}
 	}
 }
 

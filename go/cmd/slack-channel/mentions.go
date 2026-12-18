@@ -7,6 +7,8 @@ package main
 // The rules are in the README ("@-mentions in agents' posts").
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -52,7 +54,7 @@ func (b *bridge) directory(refresh bool) ([]dirUser, error) {
 		}
 		return out, nil
 	}
-	path := filepath.Join(b.stateDir, "directory.json")
+	path := directoryCachePath(b.stateDir, b.directoryURL)
 	ttl := b.directoryTTL
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -97,6 +99,12 @@ func fetchDirectory(url string) ([]dirUser, error) {
 		}
 	}
 	return out, nil
+}
+
+// directoryCachePath is per source URL, so a changed USER_DIRECTORY_URL never serves the old directory's ids.
+func directoryCachePath(stateDir, url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return filepath.Join(stateDir, "directory-"+hex.EncodeToString(sum[:6])+".json")
 }
 
 func cacheAge(path string) time.Duration {
@@ -189,12 +197,32 @@ func describeUsers(us []dirUser) string {
 var protectedRe = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`|<(?:[@#!]|(?i:https?|mailto):)[^<>\n]*>|(?i:\\b(?:https?|ftp)://[^\\s<>]+)")
 
 // mentionTokenRe is a candidate: "@" (or the escaped "\@") and a name-ish word.
-var mentionTokenRe = regexp.MustCompile(`(\\?)@(\p{L}[\p{L}\p{N}._-]*)`)
+// An apostrophe inside a name is part of it ("@O'Connor", "@D’Angelo"); a trailing "'s" is a possessive, trimmed
+// off by nameWord.
+var mentionTokenRe = regexp.MustCompile(`(\\?)@(\p{L}[\p{L}\p{N}._-]*(?:['\x{2019}]\p{L}[\p{L}\p{N}._-]*)*)`)
 
 // nextWordRe is one more word of a full name: a single space or tab, then letters.
-var nextWordRe = regexp.MustCompile(`^[ \t](\p{L}[\p{L}\p{N}-]*)`)
+var nextWordRe = regexp.MustCompile(`^[ \t](\p{L}[\p{L}\p{N}-]*(?:['\x{2019}]\p{L}[\p{L}\p{N}-]*)*)`)
+
+// nameWord trims what isn't part of a name off a matched word: trailing ".", "_" or "-" (end of a sentence) and a
+// possessive "'s" ("@Aaron's" → "Aaron").
+func nameWord(w string) string {
+	w = strings.TrimRight(w, "._-")
+	lw := strings.ToLower(w)
+	if strings.HasSuffix(lw, "'s") || strings.HasSuffix(lw, "\u2019s") {
+		w = strings.TrimRight(w[:strings.LastIndexAny(w, "'\u2019")], "._-")
+	}
+	return w
+}
+
+// sameName compares names ignoring case, and curly against straight apostrophes.
+func sameName(a, b string) bool {
+	return strings.EqualFold(strings.ReplaceAll(a, "\u2019", "'"), strings.ReplaceAll(b, "\u2019", "'"))
+}
 
 // agentPossessiveRe follows a name in the agent-addressing grammar: "@dan's claude", "@Israel Seymour’s agents".
+// Bridges only answer the real mention ("<@U…>'s claude"), so the name is resolved like any other, and since it
+// plainly means a person, a name that doesn't resolve stops the post even in lower case.
 var agentPossessiveRe = regexp.MustCompile(`(?i)^\s*['\x{2019}]s\s+@?\x{200b}?(?:claude|codex|pi|agents)\b`)
 
 // needsDirectory says whether text has any @Token outside protected spans that rewriteMentions would look up.
@@ -238,7 +266,7 @@ func walkMentions(text string, fn func(mentionAt)) {
 		if !escaped && !mentionBoundary(text, start) {
 			continue
 		}
-		word := strings.TrimRight(text[m[4]:m[5]], "._-")
+		word := nameWord(text[m[4]:m[5]])
 		end := m[4] + len(word)
 		if end < len(text) {
 			next := text[end]
@@ -297,9 +325,10 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 			last = m.end
 			return
 		}
-		if reserved[strings.ToLower(m.word)] || agentPossessiveRe.MatchString(text[m.end:]) {
+		if reserved[strings.ToLower(m.word)] { // "@claude", "@everyone's claude"
 			return
 		}
+		person := looksLikePerson(m.word) || agentPossessiveRe.MatchString(text[m.end:])
 		// the longest full name first: "@Israel Seymour", "@Mary Ann Smith"
 		words, ends := []string{m.word}, []int{m.end}
 		for len(words) < 3 {
@@ -308,14 +337,15 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 				break
 			}
 			base := ends[len(ends)-1]
-			words = append(words, text[base+w[2]:base+w[3]])
-			ends = append(ends, base+w[3])
+			word := nameWord(text[base+w[2] : base+w[3]])
+			words = append(words, word)
+			ends = append(ends, base+w[2]+len(word))
+			if base+w[2]+len(word) < base+w[3] {
+				break // "Seymour's": the name ends here
+			}
 		}
 		for n := len(words); n >= 2; n-- {
 			if ids := matchFullName(dir, strings.Join(words[:n], " ")); len(ids) > 0 {
-				if agentPossessiveRe.MatchString(text[ends[n-1]:]) {
-					return // "@Israel Seymour's claude": the agent grammar, left as typed
-				}
 				token := text[m.start+1 : ends[n-1]]
 				if len(ids) == 1 {
 					sb.WriteString(text[last:m.start])
@@ -329,7 +359,7 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 			}
 		}
 		if dir == nil && dirErr != nil {
-			if looksLikePerson(m.word) && !seen[m.word] {
+			if person && !seen[m.word] {
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, dirErr: dirErr})
 			}
@@ -346,7 +376,7 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, candidates: ids})
 			}
-		case looksLikePerson(m.word):
+		case person:
 			if !seen[m.word] {
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, hints: nearMisses(dir, m.word)})
@@ -360,7 +390,7 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 // matchFullName is everyone whose real or display name is exactly phrase (case aside).
 func matchFullName(dir []dirUser, phrase string) []dirUser {
 	return distinctUsers(dir, func(u dirUser) bool {
-		return strings.EqualFold(u.RealName, phrase) || strings.EqualFold(u.Display, phrase)
+		return sameName(u.RealName, phrase) || sameName(u.Display, phrase)
 	})
 }
 
@@ -371,7 +401,7 @@ func matchOneWord(dir []dirUser, word string) []dirUser {
 		local, _, _ := strings.Cut(u.Email, "@")
 		first, _, _ := strings.Cut(strings.TrimSpace(u.RealName), " ")
 		for _, f := range []string{u.Handle, u.Display, u.RealName, local, first} {
-			if f != "" && strings.EqualFold(f, word) {
+			if f != "" && sameName(f, word) {
 				return true
 			}
 		}

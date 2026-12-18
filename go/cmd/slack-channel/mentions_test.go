@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/slack-go/slack"
 )
 
 var testDir = []dirUser{
@@ -19,6 +22,8 @@ var testDir = []dirUser{
 	{ID: "USAMONE01", RealName: "Sam Jones", Handle: "sjones", Email: "sam.jones@example.com"},
 	{ID: "USAMTWO02", RealName: "Sam Smith", Handle: "ssmith", Email: "sam.smith@example.com"},
 	{ID: "UMARYANN1", RealName: "Mary Ann Lee", Handle: "mal", Email: "mal@example.com"},
+	{ID: "UOCONNOR1", RealName: "Siobhan O’Connor", Handle: "siobhan"},
+	{ID: "UDANGELO1", RealName: "Marco D'Angelo", Handle: "mdangelo"},
 	{ID: "UJOHNDOE1", RealName: "John Doe", Handle: "jd", Email: "jd@example.com", Display: "Johnny"},
 	{ID: "U024WTV89MZ", RealName: "Israel Seymour", Handle: "israel.seymour"}, // a duplicate row is one person
 }
@@ -46,15 +51,29 @@ func TestRewriteMentions(t *testing.T) {
 		{"line start", "done\n@Aaron see above", "done\n<@U2UQZN90E> see above", nil},
 		{"surname not glued across lines", "@Aaron\nLow priority", "<@U2UQZN90E>\nLow priority", nil},
 
-		// the agent grammar is left as typed (the bridges parse it), even when the name would resolve
-		{"agent possessive", "@dan's claude, over to you", "@dan's claude, over to you", nil},
-		{"agent possessive resolvable", "@aaron's claude ping", "@aaron's claude ping", nil},
-		{"agent possessive curly full name", "@Israel Seymour’s claude ping", "@Israel Seymour’s claude ping", nil},
-		{"agent possessive codex pi agents", "@Edward's codex @Edward's pi @Edward's agents", "@Edward's codex @Edward's pi @Edward's agents", nil},
-		{"agent possessive unknown is fine", "@Nobody's claude", "@Nobody's claude", nil},
-		{"agent possessive ambiguous is fine", "@Sam's claude", "@Sam's claude", nil},
+		{"apostrophe in a name", "@Siobhan O'Connor and @Marco D’Angelo", "<@UOCONNOR1> and <@UDANGELO1>", nil},
+		{"apostrophe surname alone is checked, not cut short", "@O'Connor hi", "", []string{"O'Connor"}},
+		{"apostrophe full name", "@Siobhan O'Connor's PR, @Marco D’Angelo’s claude", "<@UOCONNOR1>'s PR, <@UDANGELO1>’s claude", nil},
+		{"apostrophe name possessive", "@Siobhan O’Connor’s claude", "<@UOCONNOR1>’s claude", nil},
+
+		// the agent grammar resolves the same way: bridges only answer "<@U…>'s claude"
+		{"agent possessive", "@aaron's claude hi", "<@U2UQZN90E>'s claude hi", nil},
+		{"agent possessive full name curly", "@Israel Seymour’s claude, over to you", "<@U024WTV89MZ>’s claude, over to you", nil},
+		{"agent possessive codex pi agents", "@Edward's codex @edward.beech's pi @Aaron’s agents", "<@U07RRNLT8EQ>'s codex <@U07RRNLT8EQ>'s pi <@U2UQZN90E>’s agents", nil},
+		{"agent possessive self", "@Edward's claude, note this", "<@U07RRNLT8EQ>'s claude, note this", nil},
+		{"agent possessive spaced", "@aaron 's claude", "<@U2UQZN90E> 's claude", nil},
+		{"agent possessive in parens", "(@aaron's claude)", "(<@U2UQZN90E>'s claude)", nil},
+		{"agent possessive unknown lower case", "@dan's claude, it's shipped", "", []string{"dan"}},
+		{"agent possessive unknown", "@Nobody's claude", "", []string{"Nobody"}},
+		{"agent possessive ambiguous", "@sam's claude ambiguous", "", []string{"sam"}},
+		{"agent possessive in code", "`@dan's claude`", "`@dan's claude`", nil},
+		{"agent possessive in code block", "```\nask @dan's claude\n```", "```\nask @dan's claude\n```", nil},
+		{"agent possessive escaped", `\@dan's claude`, "@dan's claude", nil},
+		{"agent possessive email", "email a@dan's claude", "email a@dan's claude", nil},
+		{"agent possessive already real", "<@U2UPG601H>'s claude already", "<@U2UPG601H>'s claude already", nil},
+		{"lower-case possessive, not an agent", "@dan's car", "@dan's car", nil},
 		{"bare agents", "@claude @codex @pi @Claude:slack @agents", "@claude @codex @pi @Claude:slack @agents", nil},
-		{"broadcasts", "@here @channel @everyone's claude @Everyone", "@here @channel @everyone's claude @Everyone", nil},
+		{"broadcasts", "@here @channel @everyone's claude @Everyone’s agents @Everyone", "@here @channel @everyone's claude @Everyone’s agents @Everyone", nil},
 
 		// never touched
 		{"inline code", "run `npm i -g @anthropic-ai/claude-code` now", "run `npm i -g @anthropic-ai/claude-code` now", nil},
@@ -169,11 +188,61 @@ func TestDirectoryURL(t *testing.T) {
 		t.Errorf("stale: %q, %v", got, err)
 	}
 	// the cache keeps only what's needed
-	if c, ok := loadCache[map[string]any](b.stateDir+"/directory.json", 0); !ok || len(c) != 1 || c[0]["ssh_public_keys"] != nil {
+	if c, ok := loadCache[map[string]any](directoryCachePath(b.stateDir, srv.URL), 0); !ok || len(c) != 1 || c[0]["ssh_public_keys"] != nil {
 		t.Errorf("cache: %v", c)
 	}
 	b.mentionsOff = true
 	if got, err := b.resolveOutgoing("@Dan"); err != nil || got != "@Dan" {
 		t.Errorf("off: %q, %v", got, err)
+	}
+}
+
+// TestOwnAgentTagDoesNotLoop: "@Edward's claude" in the bridge owner's own Claude's post now becomes the real
+// "<@owner>'s claude", which is exactly what this bridge answers. The post is robot-prefixed, so it goes the
+// agent-to-agent way, where an agent is never woken by its own post; no delivery, no hop, not marked handled.
+func TestOwnAgentTagDoesNotLoop(t *testing.T) {
+	quietLogs()
+	b := testAgents(t)
+	b.selfID = "U07RRNLT8EQ"
+	b.names.Store("U07RRNLT8EQ", "edward.beech") // no Slack: userName reads this
+	b.seenLog = newSeenLog(t.TempDir())
+	b.hops = newHopLog()
+	b.agentHops = 64
+	b.stateDir = t.TempDir()
+	b.directoryURL, b.directoryTTL = "http://127.0.0.1:0/unused", time.Hour
+	saveCache(directoryCachePath(b.stateDir, b.directoryURL), testDir)
+	claude, codex := b.agent("claude"), b.agent("codex")
+
+	text, err := b.resolveOutgoing("@Edward's claude, note this for later")
+	if err != nil || text != "<@U07RRNLT8EQ>'s claude, note this for later" {
+		t.Fatalf("resolve: %q, %v", text, err)
+	}
+	posted := claude.prefix + b.defuseAs(claude, text) // what sayAs sends
+	if b.matchAgentTrigger(claude, agentPrefixRe.ReplaceAllString(posted, "")) == nil {
+		t.Fatal("the tag should address the owner's Claude (else this test proves nothing)")
+	}
+	if b.agentPostAddresses(codex, leadingTags(posted), posted) {
+		t.Error("<@owner>'s claude isn't for Codex")
+	}
+	ts := strconv.FormatFloat(float64(time.Now().Unix())+0.5, 'f', 6, 64)
+	for _, via := range []string{"rtm", "sweep"} {
+		b.onMessage(&slack.MessageEvent{Msg: slack.Msg{Channel: "C1", User: b.selfID, Text: posted, Timestamp: ts}}, via)
+	}
+	b.onEdit("C1", ts, "", b.selfID, posted, posted+" (edited)", ts, "rtm")
+	if _, seen := b.seen.Load("C1/" + ts); seen {
+		t.Error("Claude's own post was delivered")
+	}
+	if n := b.hops.n["C1/"+ts]; n != 0 {
+		t.Errorf("Claude's own post took %d hop(s)", n)
+	}
+}
+
+func TestDirectoryCacheIsPerURL(t *testing.T) {
+	quietLogs()
+	dir := t.TempDir()
+	saveCache(directoryCachePath(dir, "http://127.0.0.1:0/old"), testDir)
+	b := &bridge{stateDir: dir, directoryURL: "http://127.0.0.1:0/new", directoryTTL: time.Hour}
+	if _, err := b.resolveOutgoing("@Israel"); err == nil || !strings.Contains(err.Error(), "can't check it") {
+		t.Errorf("a new, unreachable URL must not use the old URL's cache: %v", err)
 	}
 }

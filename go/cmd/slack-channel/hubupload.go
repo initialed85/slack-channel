@@ -101,22 +101,3 @@ func (b *bridge) uploadAs(a *agent, channel, threadTS string, u hubUpload, comme
 		Channel: channel, ThreadTimestamp: threadTS, InitialComment: comment,
 	})
 }
-
-// plainAgentMentionRe is "@dan's claude" typed as plain text: bridges only answer "<@U…>'s claude".
-var plainAgentMentionRe = regexp.MustCompile(`(?i)(^|[\s(])@([a-z0-9][a-z0-9._-]*)(\s*['\x{2019}]s\s+(?:claude|agents|codex|pi)\b)`)
-
-// rewriteAgentMentions turns "@name's claude" into "<@ID>'s claude" when name resolves to exactly one user, so a
-// hub agent's relay reaches the other person's bridge. Names that don't resolve (or aren't unique) are left alone.
-func rewriteAgentMentions(text string, resolve func(string) (string, error)) string {
-	return plainAgentMentionRe.ReplaceAllStringFunc(text, func(m string) string {
-		p := plainAgentMentionRe.FindStringSubmatch(m)
-		if strings.EqualFold(p[2], "everyone") {
-			return m
-		}
-		id, err := resolve(p[2])
-		if err != nil || !userIDRe.MatchString(id) {
-			return m
-		}
-		return p[1] + "<@" + id + ">" + p[3]
-	})
-}
