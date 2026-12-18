@@ -718,6 +718,12 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 	if isAgentPost(text) || b.postedBy(text) != nil {
 		return fmt.Errorf("--plain won't write text that starts with an agent marker")
 	}
+	// the wake checks below read <@U…> mentions by name, so a name we can't look up right now fails closed
+	for _, m := range plainMentionRe.FindAllStringSubmatch(text, -1) {
+		if b.userName(m[1]) == m[1] {
+			return fmt.Errorf("--plain can't check who <@%s> is right now, so it won't write that mention", m[1])
+		}
+	}
 	for _, a := range b.agentList() {
 		if b.matchAgentTrigger(a, text) != nil || b.ownerAddresses(a.kind, text) {
 			return fmt.Errorf("--plain won't write text that addresses %s (it would wake it)", a.name)
@@ -729,6 +735,8 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 	_, _, _, err = b.client().UpdateMessage(channel, ts, slack.MsgOptionText(text, false))
 	return err
 }
+
+var plainMentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 
 // reply fetches one message from the thread rooted at threadTS.
 func (b *bridge) reply(channel, threadTS, ts string) (slack.Message, error) {
