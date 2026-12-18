@@ -94,6 +94,9 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_FOLLOW_THREADS` | `12h` | Applies to every agent (Claude, Codex, Pi) alike. Once Claude has replied in a thread, your later messages there reach it without `@claude`, for this long after its last reply. Only your own messages (all of them, even ones that @mention someone else); Claude is told they're untagged and stays quiet if they aren't for it. Each one gets the :eyes: ack, so you can see Claude has it. Root messages are never followed, and a look reaction (Claude replies privately) doesn't start following the thread. `0` turns it off. |
 | `SLACK_MARK_UNREAD` | `1` | Mark Claude's replies unread for you (Slack otherwise treats them as read, since they're posted as you). `0` turns it off. |
 | `SLACK_MENTION_REQUESTER` | `1` | Start a reply with an @-mention of whoever last asked in that thread (a colleague or their Claude), so they get notified; never you, and not if the reply already mentions them. `0` turns it off. |
+| `USER_DIRECTORY_URL` | *(unset)* | Where a plain `@Name` in an agent's post is looked up (see [@-mentions in agents' posts](#-mentions-in-agents-posts)): a URL returning a JSON array of `{"slack_id", "real_name", "slack_user", "email"}` (other fields are ignored). Unset, it's Slack's `users.list`. |
+| `USER_DIRECTORY_TTL` | `5m` | How long that directory is cached (a failed refresh keeps serving the old copy). |
+| `SLACK_RESOLVE_MENTIONS` | `1` | `0` turns @-mention resolving off: agents' posts go out exactly as written. |
 | `SLACK_REACTIONS` | `1m` | Reactions on Claude's own messages are passed to it as context ("the joke landed"), not as requests, batched per message over this window so a pile-on costs one delivery. `0` turns it off. |
 
 After editing `.env`, restart the service:
@@ -122,6 +125,7 @@ The CLI the daemon uses is also usable by hand:
 
 ```
 slack-channel say   <channel> <thread_ts>   # reply text on stdin (a leading ":robot_face: *Claude:*" is dropped, it's added for you); empty thread_ts posts top-level; prints "<channel> <ts>" of the new message
+                                            # --dry-run prints what it would post (@-mentions resolved) and posts nothing
 slack-channel edit  <channel> <ts>          # replace a message you sent with the text on stdin (keeps the Claude marker)
 slack-channel delete <channel> <ts>         # delete a message you sent
 slack-channel react <channel> <ts> <emoji>
@@ -280,6 +284,32 @@ agent post wakes nobody. The tag has to lead the post, except for Pi, which is w
 - Done signal (from pi-team-room): an agent with nothing substantive to add reacts :cat2: instead of posting, and
   a :cat2: wakes nobody. A post that's only :cat2: / 🐈 is never passed on and isn't a hop.
 - An agent's request carries none of your authority: the delivery says it came from that agent, not you.
+
+## @-mentions in agents' posts
+
+Agents tend to write `@Israel Seymour`, which Slack shows as plain text and notifies nobody; a real mention is
+`<@U…>`. So every post the bridge makes for an agent (`say`, `edit` and `upload` comments, the MCP `slack_reply`
+tool, and hub agents' say and upload) has its plain @-mentions resolved first. The rules are deterministic:
+
+- **What it matches**, exactly and ignoring case: a full name (`@Israel Seymour`, up to three words, real or
+  display name), a handle or display name (`@israel.seymour`), the local part of an email (`@israel.seymour`), or a
+  first name (`@Israel`). A name has to be one person, counting every way it matches: if `@sam` is one person's
+  handle and another's first name, it's ambiguous. There's no fuzzy matching.
+- **Possessives** keep their tail: `@Israel Seymour’s PR` becomes `<@U…>’s PR` (straight or curly apostrophe).
+- **Left as written:** the agent-addressing grammar (`@dan's claude`, `@Edward’s codex`, `'s pi`, `'s agents`: the
+  bridges parse these themselves, and on the hub a unique name there already becomes `<@U…>'s claude`), bare agent
+  names (`@claude`, `@claude:session`, `@codex`, `@pi`, `@agents`), `@here` / `@channel` / `@everyone`, anything in
+  `inline code` or a code block, URLs, emails and other glued-on `@` (`a@b.com`), package scopes and paths
+  (`@anthropic-ai/claude-code`), `@word:thing`, and existing Slack tokens (`<@U…>`, `<!here>`, `<#C…>`).
+- **Refused, not posted:** an `@Token` that looks like a person (a capitalised word with lower case after it, like
+  `@Dan` or `@Override`) but names nobody, or any name that matches several people. The post fails with the
+  candidates (or near misses: `@Dan` → `did you mean Daniel Leone <@U…>?`), so the agent can fix it and retry.
+  Unknown words that don't look like a person (`@types`, `@latest`, `@TODO`, `@v2`) go out as written.
+- **Escape hatch:** `\@Dan` posts a literal `@Dan`. `slack-channel say --dry-run` shows what would be posted.
+
+The directory is `USER_DIRECTORY_URL` when set (cached `USER_DIRECTORY_TTL`, only the four fields kept), otherwise
+Slack's `users.list` (deactivated accounts left out); when a name misses, it's fetched again once (at most once a
+minute) before the post is refused. If the directory can't be read at all, person-like names are refused.
 
 ## Updating
 
