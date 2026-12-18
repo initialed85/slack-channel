@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -687,6 +688,151 @@ func (b *bridge) editAs(a *agent, channel, ts, text string) error {
 	text = b.defuseAs(a, stripReplyPrefix(text))
 	_, _, _, err := b.client().UpdateMessage(channel, ts, slack.MsgOptionText(a.prefix+text, false))
 	return err
+}
+
+// editPlain rewrites one of your own human-typed messages with no agent marker, for when you ask Claude to reword
+// something you wrote. It refuses anyone else's message and any agent post (so it can't turn a marked post into one
+// that looks human-typed), still breaks agent @-tags so the edit wakes nobody, and appends old and new text to
+// plain-edits.log in the state dir before it touches Slack.
+//
+// A thread reply isn't in conversations.history, and conversations.replies wants the thread's root, so pass it as
+// threadTS for one (empty for a top-level message).
+func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
+	var m slack.Message
+	var err error
+	if threadTS != "" && threadTS != ts {
+		m, err = b.reply(channel, threadTS, ts)
+	} else {
+		m, err = b.message(channel, ts)
+	}
+	if err != nil {
+		return err
+	}
+	if m.User != b.selfID {
+		return fmt.Errorf("--plain only edits your own messages (%s/%s is %s's)", channel, ts, m.User)
+	}
+	if isAgentPost(m.Text) || b.postedBy(m.Text) != nil {
+		return fmt.Errorf("--plain won't edit an agent post: it would turn a marked post into one that looks typed by you")
+	}
+	text = b.defuse(stripReplyPrefix(text))
+	if isAgentPost(text) || b.postedBy(text) != nil {
+		return fmt.Errorf("--plain won't write text that starts with an agent marker")
+	}
+	// any person mention or broadcast could address someone's agent ("<@X> claude", whatever their bridge's form),
+	// so a plain edit carries none: it's for rewording, not for tagging people
+	if strings.Contains(text, "<@") || strings.Contains(text, "<!") {
+		return fmt.Errorf("--plain won't write a mention or broadcast (someone's bridge could act on it)")
+	}
+	if anyAgentAddressRe.MatchString(text) || hasBareTag(text) {
+		return fmt.Errorf("--plain won't write an agent address (someone's bridge would act on it)")
+	}
+	for _, a := range b.agentList() {
+		if b.matchAgentTrigger(a, text) != nil || b.ownerAddresses(a.kind, text) {
+			return fmt.Errorf("--plain won't write text that addresses %s (it would wake it)", a.name)
+		}
+	}
+	id, err := b.auditPlainEdit(map[string]string{"channel": channel, "ts": ts, "old": m.Text, "new": text})
+	if err != nil {
+		return fmt.Errorf("audit log: %w (nothing edited)", err)
+	}
+	if _, _, _, err = b.client().UpdateMessage(channel, ts, slack.MsgOptionText(text, false)); err != nil {
+		// so a later edit by hand to the same text isn't taken for this one and swallowed
+		if _, verr := b.auditPlainEdit(map[string]string{"void": id}); verr != nil {
+			logf("plain edit %s failed and couldn't be voided in the audit log: %v", id, verr)
+		}
+		return err
+	}
+	return nil
+}
+
+// anyAgentAddressRe is any agent address any bridge might act on, not just this one's agents: "<@X>'s claude",
+// "everyone's pi", or a bare "@codex" (this bridge's own tags are already defused with a zero-width space by then).
+var anyAgentAddressRe = regexp.MustCompile(`(?i)(?:(?:<@[A-Z0-9]+(?:\|[^>]*)?>|<!everyone(?:\|[^>]*)?>|\beveryone)\s*['\x{2019}]s\s+@?\x{200b}?|(?:^|[\s(])@)(?:claude|codex|pi|agents)\b`)
+
+// hasBareTag is any "@" left after defusing (which follows each of this bridge's tags with a zero-width space), outside
+// a well-formed channel link: another bridge's agent can have any trigger, so fail closed.
+func hasBareTag(text string) bool {
+	text = slackRefRe.ReplaceAllString(text, " ")
+	for i := strings.IndexByte(text, '@'); i >= 0; i = strings.IndexByte(text, '@') {
+		if !strings.HasPrefix(text[i+1:], "\u200b") {
+			return true
+		}
+		text = text[i+1:]
+	}
+	return false
+}
+
+// slackRefRe is a well-formed channel link, the only Slack reference a plain edit may carry; its label can't hide an @.
+var slackRefRe = regexp.MustCompile(`<#C[A-Z0-9]+(?:\|[^<>@]*)?>`)
+
+// reply fetches one message from the thread rooted at threadTS.
+func (b *bridge) reply(channel, threadTS, ts string) (slack.Message, error) {
+	api := b.client()
+	if api == nil {
+		return slack.Message{}, fmt.Errorf("not connected")
+	}
+	msgs, _, _, err := api.GetConversationReplies(&slack.GetConversationRepliesParameters{ChannelID: channel, Timestamp: threadTS, Latest: ts, Oldest: ts, Inclusive: true, Limit: 2})
+	if err != nil {
+		return slack.Message{}, err
+	}
+	for _, m := range msgs {
+		if m.Timestamp == ts {
+			return m, nil
+		}
+	}
+	return slack.Message{}, fmt.Errorf("message %s/%s not found in thread %s", channel, ts, threadTS)
+}
+
+// isPlainEdit says whether this edit is one edit --plain just made (in plain-edits.log, from the last few minutes, same
+// before and after text, not voided by a failed update), so the daemon doesn't forward it to the agent that had the
+// original. Each record matches one edit event only: a later edit by hand to the same text still goes through.
+func (b *bridge) isPlainEdit(channel, ts, oldText, newText string) bool {
+	data, err := os.ReadFile(filepath.Join(b.stateDir, "plain-edits.log"))
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	void := map[string]bool{}
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-50; i-- {
+		var rec map[string]string
+		if json.Unmarshal([]byte(lines[i]), &rec) != nil {
+			continue
+		}
+		if rec["void"] != "" {
+			void[rec["void"]] = true
+			continue
+		}
+		if rec["channel"] != channel || rec["ts"] != ts || void[rec["id"]] {
+			continue
+		}
+		if strings.TrimSpace(rec["new"]) != strings.TrimSpace(newText) || (oldText != "" && strings.TrimSpace(rec["old"]) != strings.TrimSpace(oldText)) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, rec["at"])
+		if err != nil || time.Since(at) > 10*time.Minute {
+			continue
+		}
+		return b.markSeenKey("plainedit:" + rec["id"]) // the socket and the sweep may both report it: once
+	}
+	return false
+}
+
+// auditPlainEdit appends one record to plain-edits.log, stamped with the time and a fresh id, and returns the id.
+func (b *bridge) auditPlainEdit(rec map[string]string) (string, error) {
+	f, err := os.OpenFile(filepath.Join(b.stateDir, "plain-edits.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	now := time.Now()
+	rec["at"] = now.Format(time.RFC3339Nano)
+	rec["id"] = fmt.Sprintf("%d-%d", now.UnixNano(), os.Getpid())
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(append(line, '\n'))
+	return rec["id"], err
 }
 
 // unsay deletes a message you (via the bridge) already sent.
