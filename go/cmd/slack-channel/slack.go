@@ -718,7 +718,7 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 	if isAgentPost(text) || b.postedBy(text) != nil {
 		return fmt.Errorf("--plain won't write text that starts with an agent marker")
 	}
-	if anyAgentAddressRe.MatchString(text) {
+	if anyAgentAddressRe.MatchString(text) || bareTagRe.MatchString(text) {
 		return fmt.Errorf("--plain won't write an agent address (someone's bridge would act on it)")
 	}
 	// the wake checks below read <@U…> mentions by name, so a name we can't look up right now fails closed
@@ -742,6 +742,9 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 // anyAgentAddressRe is any agent address any bridge might act on, not just this one's agents: "<@X>'s claude",
 // "everyone's pi", or a bare "@codex" (this bridge's own tags are already defused with a zero-width space by then).
 var anyAgentAddressRe = regexp.MustCompile(`(?i)(?:(?:<@[A-Z0-9]+(?:\|[^>]*)?>|<!everyone(?:\|[^>]*)?>|\beveryone)\s*['\x{2019}]s\s+@?\x{200b}?|(?:^|[\s(])@)(?:claude|codex|pi|agents)\b`)
+
+// bareTagRe is any plain "@word" left after defusing: another bridge's agent can have any trigger, so fail closed.
+var bareTagRe = regexp.MustCompile(`(?:^|[\s(])@[A-Za-z0-9]`)
 
 var plainMentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 
