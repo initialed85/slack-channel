@@ -195,6 +195,8 @@ var mentionTokenRe = regexp.MustCompile(`(\\?)@(\p{L}[\p{L}\p{N}._-]*)`)
 var nextWordRe = regexp.MustCompile(`^[ \t](\p{L}[\p{L}\p{N}-]*)`)
 
 // agentPossessiveRe follows a name in the agent-addressing grammar: "@dan's claude", "@Israel Seymour’s agents".
+// Bridges only answer the real mention ("<@U…>'s claude"), so the name is resolved like any other, and since it
+// plainly means a person, a name that doesn't resolve stops the post even in lower case.
 var agentPossessiveRe = regexp.MustCompile(`(?i)^\s*['\x{2019}]s\s+@?\x{200b}?(?:claude|codex|pi|agents)\b`)
 
 // needsDirectory says whether text has any @Token outside protected spans that rewriteMentions would look up.
@@ -297,9 +299,10 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 			last = m.end
 			return
 		}
-		if reserved[strings.ToLower(m.word)] || agentPossessiveRe.MatchString(text[m.end:]) {
+		if reserved[strings.ToLower(m.word)] { // "@claude", "@everyone's claude"
 			return
 		}
+		person := looksLikePerson(m.word) || agentPossessiveRe.MatchString(text[m.end:])
 		// the longest full name first: "@Israel Seymour", "@Mary Ann Smith"
 		words, ends := []string{m.word}, []int{m.end}
 		for len(words) < 3 {
@@ -313,9 +316,6 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 		}
 		for n := len(words); n >= 2; n-- {
 			if ids := matchFullName(dir, strings.Join(words[:n], " ")); len(ids) > 0 {
-				if agentPossessiveRe.MatchString(text[ends[n-1]:]) {
-					return // "@Israel Seymour's claude": the agent grammar, left as typed
-				}
 				token := text[m.start+1 : ends[n-1]]
 				if len(ids) == 1 {
 					sb.WriteString(text[last:m.start])
@@ -329,7 +329,7 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 			}
 		}
 		if dir == nil && dirErr != nil {
-			if looksLikePerson(m.word) && !seen[m.word] {
+			if person && !seen[m.word] {
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, dirErr: dirErr})
 			}
@@ -346,7 +346,7 @@ func rewriteMentions(text string, dir []dirUser, dirErr error, reserved map[stri
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, candidates: ids})
 			}
-		case looksLikePerson(m.word):
+		case person:
 			if !seen[m.word] {
 				seen[m.word] = true
 				probs = append(probs, mentionProblem{token: m.word, hints: nearMisses(dir, m.word)})
