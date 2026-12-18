@@ -86,11 +86,12 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session a plain `@claude` routes to. |
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
 | `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
+| `DELEGATE_AUTHORITY_WS` | *(unset)* | The delegate list for hub (websocket) agents such as Pi, in place of `DELEGATE_AUTHORITY`. Unset, they use `DELEGATE_AUTHORITY`. Set (even empty), it replaces it for them only: anyone not on it gets peer rules there (if a peer), and Claude and Codex keep `DELEGATE_AUTHORITY`. Someone listed here but not a peer can still reach Pi (as a delegate), but not Claude. |
 | `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (needed on WSL with Chrome on the Windows side). |
 | `SLACK_COOKIE_DB` | Chrome's `Default` profile | The browser cookie DB to read. On Linux the default tries every Chrome, then Chromium, profile under `~/.config`. |
 | `SLACK_COOKIE_KEYCHAIN_SERVICE` | `Chrome Safe Storage` | macOS: Keychain entry to decrypt the cookie (e.g. `Slack Safe Storage`, `Brave Safe Storage`). |
 | `SLACK_COOKIE_SECRET_APPLICATION` | `chrome` / `chromium` | Linux: the Secret Service `application` attribute of the browser's Safe Storage key. |
-| `SLACK_FOLLOW_THREADS` | `12h` | Once Claude has replied in a thread, your later messages there reach it without `@claude`, for this long after its last reply. Only your own messages (all of them, even ones that @mention someone else); Claude is told they're untagged and stays quiet if they aren't for it. Each one gets the :eyes: ack, so you can see Claude has it. Root messages are never followed, and a look reaction (Claude replies privately) doesn't start following the thread. `0` turns it off. |
+| `SLACK_FOLLOW_THREADS` | `12h` | Applies to every agent (Claude, Codex, Pi) alike. Once Claude has replied in a thread, your later messages there reach it without `@claude`, for this long after its last reply. Only your own messages (all of them, even ones that @mention someone else); Claude is told they're untagged and stays quiet if they aren't for it. Each one gets the :eyes: ack, so you can see Claude has it. Root messages are never followed, and a look reaction (Claude replies privately) doesn't start following the thread. `0` turns it off. |
 | `SLACK_MARK_UNREAD` | `1` | Mark Claude's replies unread for you (Slack otherwise treats them as read, since they're posted as you). `0` turns it off. |
 | `SLACK_MENTION_REQUESTER` | `1` | Start a reply with an @-mention of whoever last asked in that thread (a colleague or their Claude), so they get notified; never you, and not if the reply already mentions them. `0` turns it off. |
 | `SLACK_REACTIONS` | `1m` | Reactions on Claude's own messages are passed to it as context ("the joke landed"), not as requests, batched per message over this window so a pile-on costs one delivery. `0` turns it off. |
@@ -209,7 +210,7 @@ bridges listen for, when the name matches exactly one person.
 
 - One connection per agent kind; a newer one replaces the old.
 - A hub agent reads what your Slack can read, but can only **post, upload or react in threads delivered to it** (for a day
-  after delivery), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
+  after delivery, or as long as it's still part of the thread under `SLACK_FOLLOW_THREADS`), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
 - A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
 
 ### Agent settings
@@ -238,7 +239,9 @@ bridges listen for, when the name matches exactly one person.
 and `SLACK_DEFAULT_SESSION` still work.
 
 - **Thread follow is per agent:** tagging Codex into a thread doesn't make Claude follow it. An untagged message in
-  a thread goes to the agent last addressed there (last to reply or be tagged), not every follower.
+  a thread goes to the agent last addressed there (last to reply or be tagged), not every follower. Every agent
+  follows for the same `SLACK_FOLLOW_THREADS`, and Pi may keep posting in a thread it's part of for that long, past
+  the hub's one-day delivery grant.
 - **Reactions** on an agent's post go to the agent that posted it; each agent's look reaction wakes only it.
 - `slack-channel codex-threads [search]` lists the Codex daemon's threads; `codex-send <thread>` (text on stdin)
   starts a turn directly, for testing.
@@ -258,12 +261,14 @@ way, with peer or delegate authority as usual; anyone else is ignored. Written b
   owner's tag, so `<@aaron>'s agents` is Aaron's bridge's to answer.
 - Not inside code. An agent's post that starts with it follows the agent-to-agent rules, and it counts toward the
   same caps.
-- From a colleague it reaches your Claude only: their Codex and Pi requests aren't passed on (yet).
+- From a colleague it reaches your Claude and your Pi (`<@you>'s pi`, `everyone's pi`, `<@you>'s agents`, or a plain
+  `@pi` in a thread your Pi is part of), with peer or delegate authority (`DELEGATE_AUTHORITY_WS` for Pi when set);
+  their Codex requests aren't passed on (yet).
 
 ### Agents talking to each other
 
 An agent's post that @-tags another agent (`@codex what do you think?`) is delivered to that agent; an untagged
-agent post wakes nobody. Ask "`@claude @codex` argue about X" and they can go back and forth, within limits:
+agent post wakes nobody. The tag has to lead the post, except for Pi, which is woken by `@pi` anywhere in it. Ask "`@claude @codex` argue about X" and they can go back and forth, within limits:
 
 - `SLACK_CHANNEL_AGENT_HOPS` (default 64; 0 turns this off) caps consecutive agent-to-agent hops per thread. It is
   aligned with `SLACK_PEER_MAX_TURNS` (also 64), the cap on your Claude answering a colleague's: both count bot

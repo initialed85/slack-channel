@@ -96,10 +96,20 @@ func (l *engagedLog) lastReply(key string) time.Time {
 // followUp reports whether an untriggered message of yours should still reach Claude, because it's in a thread
 // Claude is part of. It's only ever called for your own messages.
 func (b *bridge) followUp(a *agent, channel, threadTS, text string) bool {
-	if a == nil || !a.follow || b.followTTL <= 0 || threadTS == "" || isAgentPost(text) {
+	if a == nil || !a.follow || isAgentPost(text) {
 		return false
 	}
-	last := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS))
+	return b.inThread(a.kind, channel, threadTS)
+}
+
+// inThread says whether an agent is part of channel/threadTS: it replied or was tagged there within followTTL
+// (SLACK_FOLLOW_THREADS). It's the one notion of thread membership every agent shares: Claude, Codex and Pi follow a
+// thread for the same time, and a hub agent (Pi) may keep posting in it for as long (hub.granted).
+func (b *bridge) inThread(kind, channel, threadTS string) bool {
+	if b == nil || b.followTTL <= 0 || threadTS == "" {
+		return false
+	}
+	last := b.engaged.lastReply(engagedKey(kind, channel, threadTS))
 	return !last.IsZero() && time.Since(last) < b.followTTL
 }
 

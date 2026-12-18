@@ -97,6 +97,9 @@ func (b *bridge) sweepQueries() []string {
 		// a colleague addresses your Claude as "<@you>'s claude" / "<@you>'s agents", or everyone's at once
 		q = append(q, "claude <@"+b.selfID+">", "agents <@"+b.selfID+">", "everyone claude", "everyone agents")
 	}
+	if b.agent("pi") != nil && (len(b.peers) > 0 || len(b.channelPeers) > 0 || len(b.wsDelegates) > 0) {
+		q = append(q, "pi <@"+b.selfID+">", "everyone pi") // ... or your Pi (peerHubAgents)
+	}
 	return q
 }
 
