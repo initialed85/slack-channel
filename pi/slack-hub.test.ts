@@ -72,6 +72,16 @@ test("connects only for the slack session, and follows a rename", () => {
   hub.disconnect();
 });
 
+test("registers as PI_SLACK_HUB_KIND's kind when given one", () => {
+  const pi = fakePi("augie");
+  const hub = createSlackHub(pi as any, { url: "ws://hub/agent", token: "s3cret", session: "augie", kind: "augpi", filesDir: mkdtempSync(join(tmpdir(), "slack-hub-")), WebSocketImpl: FakeSocket as any });
+  hub.sync();
+  const sock = FakeSocket.last!;
+  sock.fire("open", {});
+  assert.deepEqual(sock.sent[0], { type: "register", kind: "augpi", name: "augie", token: "s3cret" });
+  hub.disconnect();
+});
+
 test("injects requests as a triggered follow-up", () => {
   const { pi, hub } = setup("slack");
   hub.sync();

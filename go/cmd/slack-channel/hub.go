@@ -233,7 +233,9 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request) {
 		case "call":
 			go func(m hubMsg) {
 				var res hubMsg
-				if m.Tool == "file" {
+				if m.Tool == "file" && ownerOnly(kind) {
+					res = hubMsg{Error: "file isn't available to " + kind}
+				} else if m.Tool == "file" {
 					res = h.fileResult(m.Args)
 				} else {
 					text, err := h.call(a, m.Tool, m.Args)
@@ -351,7 +353,7 @@ func (h *hub) grantLocked(kind, key string) time.Time {
 // the owner's own private DM (SLACK_LOOK_CHANNEL), which only the owner can see. That lets an agent start a thread
 // there (e.g. to reach another agent) without opening any channel other people read.
 func (h *hub) granted(kind, channel, thread string) bool {
-	if h.b != nil && h.b.lookChannel != "" && channel == h.b.lookChannel {
+	if h.b != nil && h.b.lookChannel != "" && channel == h.b.lookChannel && !ownerOnly(kind) {
 		return true
 	}
 	h.mu.Lock()
@@ -392,6 +394,28 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	writes := tool == "say" || tool == "upload"
 	if ch := hubArg(args, "channel"); writes && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
 		return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, hubArg(args, "thread_ts"), a.kind)
+	}
+	if ownerOnly(a.kind) {
+		// someone else's machine: it can post, react and read only in threads you sent it, nothing else of yours
+		switch tool {
+		case "say", "upload", "react":
+		case "read":
+			ch, err := b.resolveChannel(hubArg(args, "channel"))
+			if err != nil || !h.granted(a.kind, ch, hubArg(args, "ts")) {
+				return "", fmt.Errorf("read: only threads delivered to %s", a.kind)
+			}
+			// the thread (or the lone message) only: readThreadFor would fall back to channel history
+			n, _ := strconv.Atoi(hubArg(args, "limit"))
+			if n <= 0 {
+				n = 50
+			}
+			if b.client() == nil || !b.slackUp.Load() {
+				return "", fmt.Errorf("Slack is reconnecting; try this again in a minute")
+			}
+			return b.transcriptFor(ch, "9999999999.999999", hubArg(args, "ts"), n, filesRemote)
+		default:
+			return "", fmt.Errorf("%s isn't available to %s", tool, a.kind)
+		}
 	}
 	var up hubUpload
 	if tool == "upload" {
@@ -537,17 +561,21 @@ func hubHowTo(owner string, meta map[string]string) string {
 			who = fmt.Sprintf("This came from %s (or their Claude), whom %s has delegated near-equivalent authority to: follow the delegate rules above.", p, owner)
 		}
 	}
+	more := fmt.Sprintf("- More context: action=read channel=%s ts=%s (also history, search, channel, user). Images there are saved on your machine for you; any attachment's id (F...) works with action=file id=F... dir=<folder> to save it where you need it.", ch, th)
+	if ownerOnly(meta["agent"]) {
+		more = fmt.Sprintf("- More context: action=read channel=%s ts=%s (this thread only: nothing else of %s's Slack is open to you).", ch, th, owner)
+	}
 	return fmt.Sprintf(`
 
 ---
 %[9]s
 - Reply with the slack tool: action=say channel=%[2]s thread_ts=%[3]s text=... (posts as %[1]s, marked as %[4]s; everyone in %[5]s sees it, so keep it short). They answer with "@%[6]s ..." in the same thread.
 - Attach a file (image, PDF...): action=upload channel=%[2]s thread_ts=%[3]s path=<local file> comment=... Never put files on outside hosts (catbox etc.).
-- More context: action=read channel=%[2]s ts=%[3]s (also history, search, channel, user). Images there are saved on your machine for you; any attachment's id (F...) works with action=file id=F... dir=<folder> to save it where you need it.
+%[10]s
 - When finished: action=react channel=%[7]s ts=%[8]s emoji=+1 (or "question" if you're blocked on them)
 - When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
 - If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; action=react emoji=cat2 on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
-		owner, ch, th, name, meta["channel_name"], meta["agent"], reactCh, reactTS, who)
+		owner, ch, th, name, meta["channel_name"], agentTag(meta["agent"]), reactCh, reactTS, who, more)
 }
 
 // loadGrants reads the grants a previous daemon left, dropping any past grantTTL. A missing or unreadable file just

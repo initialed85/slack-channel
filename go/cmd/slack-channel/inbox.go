@@ -117,7 +117,7 @@ func (b *bridge) deliverAgent(kind, id, body string, meta map[string]string) err
 	case "codex":
 		self, _ := os.Executable()
 		return sendToCodex(meta["target"], body+replyHowTo(self, b.ownerName, meta), func(what string) { b.approvalNotice(kind, meta, what) })
-	case "pi":
+	case "pi", "augpi":
 		return b.hub.deliver(kind, id, body+hubHowTo(b.ownerName, meta), meta)
 	}
 	return fmt.Errorf("no delivery for agent %q", kind)
@@ -140,7 +140,7 @@ func replyHowTo(bin, owner string, meta map[string]string) string {
 	ch, th := meta["channel"], threadOf(meta)
 	name, tag, as := "Claude", "@claude", ""
 	if k := meta["agent"]; k != "" && k != "claude" {
-		name, tag, as = agentDefaults[k].name, "@"+k, " --as "+k
+		name, tag, as = agentDefaults[k].name, "@"+agentTag(k), " --as "+k
 	}
 	reactCh, reactTS := ch, meta["ts"]
 	if meta["react_channel"] != "" {

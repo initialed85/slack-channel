@@ -345,7 +345,11 @@ func (b *bridge) dispatchFrom(from *agent, channel, ts, threadTS, request, targe
 	if onHub(a.kind) {
 		mode = filesRemote // its extension fetches what it needs through the hub
 	}
-	transcript, err := b.transcriptFor(channel, ts, threadTS, b.contextN, mode)
+	ctxThread := threadTS
+	if ownerOnly(a.kind) && ctxThread == "" {
+		ctxThread = ts // only the request itself, never the channel history around it
+	}
+	transcript, err := b.transcriptFor(channel, ts, ctxThread, b.contextN, mode)
 	if err != nil {
 		transcript = fmt.Sprintf("(failed to fetch context: %v)", err)
 	}
@@ -426,7 +430,7 @@ func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 	plain := codeRe.ReplaceAllString(e.Text, " ")
 	var out []*agent
 	for _, a := range b.agentList() {
-		if !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
+		if ownerOnly(a.kind) || !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
 			continue
 		}
 		if !onHub(a.kind) && !b.isPeer(e.Channel, e.User) {
@@ -1122,6 +1126,9 @@ func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 		return nil
 	}
 	text = codeRe.ReplaceAllString(text, " ")
+	if ownerOnly(a.kind) {
+		return a.trigger.FindStringSubmatch(text) // its literal tag only: no broadcast, possessive or resolved forms
+	}
 	if everyoneFor(a.kind, text) {
 		return []string{"everyone's " + a.kind} // no session suffix: its default target
 	}

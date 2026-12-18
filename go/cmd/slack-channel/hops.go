@@ -149,6 +149,9 @@ func leadingTags(text string) string {
 // its tag anywhere in the post ("thanks Claude, and @pi can you check the logs?"), since in a busy multi-agent thread
 // the others rarely lead with it. The hop cap, the :cat2: done signal and "never its own post" still apply.
 func (b *bridge) agentPostAddresses(a *agent, lead, text string) bool {
+	if ownerOnly(a.kind) {
+		return false // only you, typing, reach it
+	}
 	if lead != "" && b.matchAgentTrigger(a, lead) != nil {
 		return true
 	}

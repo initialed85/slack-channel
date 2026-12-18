@@ -37,6 +37,28 @@ var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }
 	"claude": {"Claude", `(?i)(?:^|[\s(])@claude(?::([A-Za-z0-9._-]+))?\b`, "eyes", "thinking_face", "follow"},
 	"codex":  {"Codex", `(?i)(?:^|[\s(])@codex\b`, "brain", "face_with_monocle", "follow"},
 	"pi":     {"Pi", `(?i)(?:^|[\s(])@pi\b`, "pie", "face_with_diagonal_mouth", "follow"}, // on the hub (hub.go)
+	// a second Pi on someone else's machine (Ed's son's): on the hub, and owner-only (see ownerOnly)
+	"augpi": {"Augie's Pi", `(?i)(?:^|[\s(])@aug-pi\b`, "pie", "face_with_diagonal_mouth", "explicit"},
+}
+
+// ownerOnly is an agent only your own typed messages reach, by its explicit tag: no colleague, delegate, broadcast
+// ("everyone's …", "<@you>'s agents"), agent-to-agent or untagged thread follow-up route. For a Pi on a machine
+// that isn't yours (augpi is a 6-year-old's).
+func ownerOnly(kind string) bool { return kind == "augpi" }
+
+// agentTag is the tag that reaches an agent, without the "@": its kind, or "aug-pi" for augpi.
+func agentTag(kind string) string {
+	if kind == "augpi" {
+		return "aug-pi"
+	}
+	return kind
+}
+
+func lookFor(kind, look string) string {
+	if ownerOnly(kind) {
+		return ""
+	}
+	return look
 }
 
 func loadAgents() ([]*agent, error) {
@@ -73,11 +95,19 @@ func buildAgent(kind string) (*agent, error) {
 			look = env("SLACK_LOOK_REACTION", look)
 			target = env("SLACK_DEFAULT_SESSION", target)
 		}
-		re, err := regexp.Compile(env(up+"TRIGGER", trigger))
+		if ownerOnly(kind) {
+			look = "" // no look reaction: only a typed @aug-pi reaches it
+		} else {
+			trigger = env(up+"TRIGGER", trigger) // owner-only agents keep their literal tag
+		}
+		re, err := regexp.Compile(trigger)
 		if err != nil {
 			return nil, fmt.Errorf("%sTRIGGER: %w", up, err)
 		}
 		mode := strings.ToLower(env(up+"FOLLOW_MODE", d.follow))
+		if ownerOnly(kind) {
+			mode = "explicit" // not configurable: an untagged follow-up never reaches it
+		}
 		if mode != "follow" && mode != "explicit" {
 			return nil, fmt.Errorf("%sFOLLOW_MODE=%q: want follow or explicit", up, mode)
 		}
@@ -85,7 +115,7 @@ func buildAgent(kind string) (*agent, error) {
 			kind: kind, name: d.name, trigger: re,
 			prefix: env(up+"PREFIX", ":robot_face: *"+d.name+":* "),
 			ack:    env(up+"ACK_REACTION", ack),
-			look:   env(up+"LOOK_REACTION", look),
+			look:   lookFor(kind, env(up+"LOOK_REACTION", look)),
 			follow: mode == "follow",
 			target: env(up+"TARGET", target),
 		}, nil

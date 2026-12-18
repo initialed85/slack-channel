@@ -5,7 +5,7 @@
  * The bridge runs a hub (slack-channel's hub.go) and this extension dials out to it, so Pi can run on another node
  * than the bridge (Ed's home machines, with the bridge on his work laptop). Wire protocol, JSON over one websocket:
  *
- *   -> {type:"register", kind:"pi", name:<session name>, token}     <- {type:"registered"} or {type:"error"}
+ *   -> {type:"register", kind:"pi" (PI_SLACK_HUB_KIND), name:<session name>, token}     <- {type:"registered"} or {type:"error"}
  *   <- {type:"request", id, text, meta, files?}                      a Slack request: injected as a message
  *   -> {type:"call", id, tool, args}                                 <- {type:"result", id, text, error?, file?}
  *
@@ -125,6 +125,24 @@ export async function uploadArgs(args: Record<string, unknown>): Promise<Record<
   return { ...rest, filename: name, mime_type: mime, data: (await readFile(path)).toString("base64") };
 }
 
+/** A narrower Pi (PI_SLACK_HUB_KIND other than "pi", e.g. augpi) may only answer in threads it was sent. */
+const NARROW_ACTIONS = ["say", "upload", "react", "read"] as const;
+const NarrowParams = Type.Object({
+  action: StringEnum(NARROW_ACTIONS, {
+    description: "say: reply in the thread. upload: attach a local file to it. react: emoji on a message in it. read: the thread you were sent",
+  }),
+  channel: Type.Optional(Type.String({ description: "Channel id from the request" })),
+  thread_ts: Type.Optional(Type.String({ description: "say/upload: the thread to post in" })),
+  path: Type.Optional(Type.String({ description: "upload: local file to attach (max 20 MB)" })),
+  filename: Type.Optional(Type.String({ description: "upload: name to show (default: the file's)" })),
+  mime_type: Type.Optional(Type.String({ description: "upload: MIME type (default: from the extension)" })),
+  comment: Type.Optional(Type.String({ description: "upload: message to post with the file" })),
+  ts: Type.Optional(Type.String({ description: "react: the message; read: the thread" })),
+  text: Type.Optional(Type.String({ description: "say: the reply" })),
+  emoji: Type.Optional(Type.String({ description: "react: emoji name, e.g. +1" })),
+  limit: Type.Optional(Type.Number({ description: "read: how many" })),
+});
+
 const Params = Type.Object({
   action: StringEnum(["say", "upload", "react", "read", "history", "search", "channel", "user", "file"] as const, {
     description:
@@ -167,6 +185,8 @@ export interface SlackHubOptions {
   url?: string;
   token?: string;
   session?: string;
+  /** The agent kind to register as (PI_SLACK_HUB_KIND, default "pi"; "augpi" for a second, owner-only Pi). */
+  kind?: string;
   /** Where attachments are saved (default FILES_DIR). */
   filesDir?: string;
   /** Injected in tests; defaults to the global WebSocket (Node 22). */
@@ -177,6 +197,7 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
   const url = options.url ?? process.env.PI_SLACK_HUB_URL ?? "";
   const token = options.token ?? process.env.PI_SLACK_HUB_TOKEN ?? "";
   const wanted = options.session ?? process.env.PI_SLACK_SESSION ?? "slack";
+  const kind = options.kind ?? process.env.PI_SLACK_HUB_KIND ?? "pi";
   const filesDir = options.filesDir ?? FILES_DIR;
   const WS = options.WebSocketImpl ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
   const enabled = Boolean(url && token && WS);
@@ -282,7 +303,7 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
     }
     ws = sock;
     sock.addEventListener("open", () => {
-      sock.send(JSON.stringify({ type: "register", kind: "pi", name, token }));
+      sock.send(JSON.stringify({ type: "register", kind, name, token }));
     });
     sock.addEventListener("message", (ev: MessageEvent) => {
       let m: HubMessage;
@@ -350,7 +371,7 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
   /** Settles once every request received so far has been injected (tests). */
   const idle = () => queue;
 
-  return { enabled, sync, disconnect, call, fetchFile, idle, filesDir, isRegistered: () => registered };
+  return { enabled, kind, sync, disconnect, call, fetchFile, idle, filesDir, isRegistered: () => registered };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -362,14 +383,19 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", () => hub.disconnect());
 
   if (!hub.enabled) return;
+  const narrow = hub.kind !== "pi";
 
   pi.registerTool({
     name: "slack",
     label: "slack",
-    description:
+    description: narrow
+      ? "Ed's Slack, through his slack-channel bridge, for requests Ed sends you from Slack: reply in that thread (posts as Ed, marked as you), attach a file with action=upload, react, or read the thread. Nothing else of Ed's Slack is open to you. To share a file, always use action=upload, never an outside file host."
+      :
       "Ed's Slack, through his slack-channel bridge: reply in a thread (posts as Ed, marked as Pi), attach files (images etc.) with action=upload, react, read threads and channels, search, look up channel and user ids, and save attachments with action=file id=F... dir=<folder>. Images in read/history/search results are saved on this machine and the result says where. To share a file, always use action=upload: never put it on an outside file host (catbox, pastebins, imgur...), since those are public.",
-    promptSnippet: "Ed's Slack via his bridge: say/upload/react/read/history/search/channel/user/file",
-    parameters: Params,
+    promptSnippet: narrow
+      ? "Ed's Slack via his bridge: say/upload/react/read, only in the thread a Slack request came from"
+      : "Ed's Slack via his bridge: say/upload/react/read/history/search/channel/user/file",
+    parameters: narrow ? NarrowParams : Params,
     async execute(_toolCallId, params) {
       const { action, ...raw } = params as { action: string } & Record<string, unknown>;
       let args = raw;
