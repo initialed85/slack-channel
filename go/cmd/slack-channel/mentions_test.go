@@ -22,6 +22,8 @@ var testDir = []dirUser{
 	{ID: "USAMONE01", RealName: "Sam Jones", Handle: "sjones", Email: "sam.jones@example.com"},
 	{ID: "USAMTWO02", RealName: "Sam Smith", Handle: "ssmith", Email: "sam.smith@example.com"},
 	{ID: "UMARYANN1", RealName: "Mary Ann Lee", Handle: "mal", Email: "mal@example.com"},
+	{ID: "UOCONNOR1", RealName: "Siobhan O’Connor", Handle: "siobhan"},
+	{ID: "UDANGELO1", RealName: "Marco D'Angelo", Handle: "mdangelo"},
 	{ID: "UJOHNDOE1", RealName: "John Doe", Handle: "jd", Email: "jd@example.com", Display: "Johnny"},
 	{ID: "U024WTV89MZ", RealName: "Israel Seymour", Handle: "israel.seymour"}, // a duplicate row is one person
 }
@@ -48,6 +50,11 @@ func TestRewriteMentions(t *testing.T) {
 		{"several", "@Aaron and @Israel Seymour", "<@U2UQZN90E> and <@U024WTV89MZ>", nil},
 		{"line start", "done\n@Aaron see above", "done\n<@U2UQZN90E> see above", nil},
 		{"surname not glued across lines", "@Aaron\nLow priority", "<@U2UQZN90E>\nLow priority", nil},
+
+		{"apostrophe in a name", "@Siobhan O'Connor and @Marco D’Angelo", "<@UOCONNOR1> and <@UDANGELO1>", nil},
+		{"apostrophe surname alone is checked, not cut short", "@O'Connor hi", "", []string{"O'Connor"}},
+		{"apostrophe full name", "@Siobhan O'Connor's PR, @Marco D’Angelo’s claude", "<@UOCONNOR1>'s PR, <@UDANGELO1>’s claude", nil},
+		{"apostrophe name possessive", "@Siobhan O’Connor’s claude", "<@UOCONNOR1>’s claude", nil},
 
 		// the agent grammar resolves the same way: bridges only answer "<@U…>'s claude"
 		{"agent possessive", "@aaron's claude hi", "<@U2UQZN90E>'s claude hi", nil},
@@ -181,7 +188,7 @@ func TestDirectoryURL(t *testing.T) {
 		t.Errorf("stale: %q, %v", got, err)
 	}
 	// the cache keeps only what's needed
-	if c, ok := loadCache[map[string]any](b.stateDir+"/directory.json", 0); !ok || len(c) != 1 || c[0]["ssh_public_keys"] != nil {
+	if c, ok := loadCache[map[string]any](directoryCachePath(b.stateDir, srv.URL), 0); !ok || len(c) != 1 || c[0]["ssh_public_keys"] != nil {
 		t.Errorf("cache: %v", c)
 	}
 	b.mentionsOff = true
@@ -202,8 +209,8 @@ func TestOwnAgentTagDoesNotLoop(t *testing.T) {
 	b.hops = newHopLog()
 	b.agentHops = 64
 	b.stateDir = t.TempDir()
-	saveCache(b.stateDir+"/directory.json", testDir)
 	b.directoryURL, b.directoryTTL = "http://127.0.0.1:0/unused", time.Hour
+	saveCache(directoryCachePath(b.stateDir, b.directoryURL), testDir)
 	claude, codex := b.agent("claude"), b.agent("codex")
 
 	text, err := b.resolveOutgoing("@Edward's claude, note this for later")
@@ -227,5 +234,15 @@ func TestOwnAgentTagDoesNotLoop(t *testing.T) {
 	}
 	if n := b.hops.n["C1/"+ts]; n != 0 {
 		t.Errorf("Claude's own post took %d hop(s)", n)
+	}
+}
+
+func TestDirectoryCacheIsPerURL(t *testing.T) {
+	quietLogs()
+	dir := t.TempDir()
+	saveCache(directoryCachePath(dir, "http://127.0.0.1:0/old"), testDir)
+	b := &bridge{stateDir: dir, directoryURL: "http://127.0.0.1:0/new", directoryTTL: time.Hour}
+	if _, err := b.resolveOutgoing("@Israel"); err == nil || !strings.Contains(err.Error(), "can't check it") {
+		t.Errorf("a new, unreachable URL must not use the old URL's cache: %v", err)
 	}
 }
