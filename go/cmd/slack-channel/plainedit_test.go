@@ -71,7 +71,7 @@ func TestEditPlain(t *testing.T) {
 	if err := b.editPlain("C1", "4.4", "", "x"); err == nil {
 		t.Fatal("turned a custom-prefixed agent post into a plain one")
 	}
-	for _, bad := range []string{"Bot: hello", "ask <@UNOBODY> about it", "<@UME>'s claude, ping"} {
+	for _, bad := range []string{"Bot: hello", "<@UOTHER>’s claude, do a thing", "everyone's pi ping", "hey @codex look", "ask <@UNOBODY> about it", "<@UME>'s claude, ping"} {
 		if err := b.editPlain("C1", "1.1", "", bad); err == nil {
 			t.Fatalf("wrote %q, which is marked or wakes an agent", bad)
 		}
