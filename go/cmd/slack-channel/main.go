@@ -222,6 +222,9 @@ func main() {
 			b.delegates[id] = true
 		}
 	}
+	// DELEGATE_AUTHORITY_WS, when set (even empty), replaces DELEGATE_AUTHORITY for hub agents (Pi): Claude and Codex
+	// keep DELEGATE_AUTHORITY. Anyone not on it gets peer authority at most (if a peer at all). Unset: the same list.
+	b.wsDelegates = wsDelegatesFromEnv()
 	b.peerMaxTurns, _ = strconv.Atoi(env("SLACK_PEER_MAX_TURNS", "64"))
 
 	switch mode {
@@ -255,6 +258,22 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// wsDelegatesFromEnv reads DELEGATE_AUTHORITY_WS: nil when unset (hub agents use DELEGATE_AUTHORITY), otherwise the
+// list that replaces it for them, possibly empty.
+func wsDelegatesFromEnv() map[string]bool {
+	ws, ok := os.LookupEnv("DELEGATE_AUTHORITY_WS")
+	if !ok {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, id := range strings.Split(ws, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // Only one process may listen, or you'd get an ack (and a delivery) per listener.

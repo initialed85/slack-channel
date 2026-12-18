@@ -145,6 +145,16 @@ func leadingTags(text string) string {
 	}
 }
 
+// agentPostAddresses says whether an agent's post is for a: it leads with a's tag. A hub agent (Pi) is also woken by
+// its tag anywhere in the post ("thanks Claude, and @pi can you check the logs?"), since in a busy multi-agent thread
+// the others rarely lead with it. The hop cap, the :cat2: done signal and "never its own post" still apply.
+func (b *bridge) agentPostAddresses(a *agent, lead, text string) bool {
+	if lead != "" && b.matchAgentTrigger(a, lead) != nil {
+		return true
+	}
+	return onHub(a.kind) && b.matchAgentTrigger(a, agentPrefixRe.ReplaceAllString(text, "")) != nil
+}
+
 func isStop(text string) bool {
 	t := strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))
 	return t == "stop" || t == ":"+stopReaction+":"
@@ -171,7 +181,7 @@ func (b *bridge) onAgentPost(e *slack.MessageEvent, via string) {
 	var to []*agent
 	lead := leadingTags(e.Text)
 	for _, a := range b.agentList() {
-		if a != from && lead != "" && b.matchAgentTrigger(a, lead) != nil {
+		if a != from && b.agentPostAddresses(a, lead, e.Text) {
 			to = append(to, a)
 		}
 	}
