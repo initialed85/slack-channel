@@ -124,6 +124,9 @@ func TestPeerHubAgents(t *testing.T) {
 			t.Errorf("SLACK_CHANNEL_PEER_CODEX=1, %q: got %q, want %q", text, got, want)
 		}
 	}
+	if got := kinds(msg("UAARON", "1.1", "<@UME>'s agents please")); got != "pi" {
+		t.Errorf("a WS-only delegate reaches Pi, not Codex, got %q", got)
+	}
 	b.peerCodex = false
 	b.engaged.touch(engagedKey("pi", "C1", "1.1"))
 	if got := kinds(msg("UDAN", "1.1", replyPrefix+"thanks all, and @pi can you rerun it?")); got != "pi" {

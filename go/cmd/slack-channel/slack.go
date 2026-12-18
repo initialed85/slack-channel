@@ -428,6 +428,9 @@ func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 		if !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
 			continue
 		}
+		if !onHub(a.kind) && !b.isPeer(e.Channel, e.User) {
+			continue // DELEGATE_AUTHORITY_WS is for hub agents only: a WS-only delegate doesn't reach Codex
+		}
 		if b.ownerAddresses(a.kind, plain) || everyoneFor(a.kind, plain) || b.inThread(a.kind, e.Channel, e.ThreadTimestamp) {
 			out = append(out, a)
 		}
