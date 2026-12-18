@@ -702,7 +702,7 @@ func (b *bridge) editPlain(channel, ts, text string) error {
 	if m.User != b.selfID {
 		return fmt.Errorf("--plain only edits your own messages (%s/%s is %s's)", channel, ts, m.User)
 	}
-	if isAgentPost(m.Text) {
+	if isAgentPost(m.Text) || b.postedBy(m.Text) != nil {
 		return fmt.Errorf("--plain won't edit an agent post: it would turn a marked post into one that looks typed by you")
 	}
 	text = b.defuse(stripReplyPrefix(text))

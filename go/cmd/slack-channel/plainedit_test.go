@@ -42,9 +42,11 @@ func TestEditPlain(t *testing.T) {
 		"1.1": {"UME", "something I regret"},
 		"2.2": {"UDAN", "Dan's message"},
 		"3.3": {"UME", replyPrefix + "an agent post"},
+		"4.4": {"UME", "Bot: a custom-prefixed agent post"},
 	}, &updates)
 	b := testBridge()
 	b.stateDir = t.TempDir()
+	b.agents = []*agent{{kind: "bot", name: "Bot", prefix: "Bot: "}}
 	b.api = slack.New("xoxc-test", slack.OptionAPIURL(srv.URL+"/"))
 
 	if err := b.editPlain("C1", "1.1", "Knock knock. @claude who's there?"); err != nil {
@@ -58,6 +60,9 @@ func TestEditPlain(t *testing.T) {
 	}
 	if err := b.editPlain("C1", "3.3", "x"); err == nil {
 		t.Fatal("turned an agent post into a plain one")
+	}
+	if err := b.editPlain("C1", "4.4", "x"); err == nil {
+		t.Fatal("turned a custom-prefixed agent post into a plain one")
 	}
 	if len(updates) != 1 {
 		t.Fatalf("refused edits still reached Slack: %q", updates)
