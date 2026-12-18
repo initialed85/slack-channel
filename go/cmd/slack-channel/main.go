@@ -229,6 +229,8 @@ func main() {
 	// DELEGATE_AUTHORITY_WS, when set (even empty), replaces DELEGATE_AUTHORITY for hub agents (Pi): Claude and Codex
 	// keep DELEGATE_AUTHORITY. Anyone not on it gets peer authority at most (if a peer at all). Unset: the same list.
 	b.wsDelegates = wsDelegatesFromEnv()
+	// opt-in: it lets colleagues (and their Claudes) give your Codex work, with their own authority at most
+	b.peerCodex = env("SLACK_CHANNEL_PEER_CODEX", "") == "1"
 	b.peerMaxTurns, _ = strconv.Atoi(env("SLACK_PEER_MAX_TURNS", "64"))
 
 	switch mode {

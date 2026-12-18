@@ -100,6 +100,9 @@ func (b *bridge) sweepQueries() []string {
 	if b.agent("pi") != nil && (len(b.peers) > 0 || len(b.channelPeers) > 0 || len(b.wsDelegates) > 0) {
 		q = append(q, "pi <@"+b.selfID+">", "everyone pi") // ... or your Pi (peerHubAgents)
 	}
+	if b.peerCodex && b.agent("codex") != nil && (len(b.peers) > 0 || len(b.channelPeers) > 0) {
+		q = append(q, "codex <@"+b.selfID+">", "everyone codex") // ... or your Codex (SLACK_CHANNEL_PEER_CODEX)
+	}
 	return q
 }
 

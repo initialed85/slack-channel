@@ -110,6 +110,24 @@ func TestPeerHubAgents(t *testing.T) {
 			t.Errorf("%s %q: got %q, want %q", c.user, c.text, got, c.want)
 		}
 	}
+	if got := kinds(msg("UDAN", "1.1", "<@UME>'s codex, review this?")); got != "" {
+		t.Errorf("codex is off by default, got %q", got)
+	}
+	b.peerCodex = true
+	for text, want := range map[string]string{
+		"<@UME>'s codex, review this?": "codex",
+		"everyone's codex: thoughts?":  "codex",
+		"<@UME>'s agents roll call":    "codex,pi",
+		"<@UME>'s pi hi":               "pi",
+	} {
+		if got := kinds(msg("UDAN", "1.1", text)); got != want {
+			t.Errorf("SLACK_CHANNEL_PEER_CODEX=1, %q: got %q, want %q", text, got, want)
+		}
+	}
+	if got := kinds(msg("UAARON", "1.1", "<@UME>'s agents please")); got != "pi" {
+		t.Errorf("a WS-only delegate reaches Pi, not Codex, got %q", got)
+	}
+	b.peerCodex = false
 	b.engaged.touch(engagedKey("pi", "C1", "1.1"))
 	if got := kinds(msg("UDAN", "1.1", replyPrefix+"thanks all, and @pi can you rerun it?")); got != "pi" {
 		t.Errorf("a plain @pi in a thread Ed's Pi is in should wake it, got %q", got)

@@ -86,6 +86,7 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session a plain `@claude` routes to. |
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
 | `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
+| `SLACK_CHANNEL_PEER_CODEX` | *(unset)* | `1` lets colleagues (and their Claudes) address your Codex, the way they can your Pi, with peer or delegate authority. |
 | `DELEGATE_AUTHORITY_WS` | *(unset)* | The delegate list for hub (websocket) agents such as Pi, in place of `DELEGATE_AUTHORITY`. Unset, they use `DELEGATE_AUTHORITY`. Set (even empty), it replaces it for them only: anyone not on it gets peer rules there (if a peer), and Claude and Codex keep `DELEGATE_AUTHORITY`. Someone listed here but not a peer can still reach Pi (as a delegate), but not Claude. |
 | `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (needed on WSL with Chrome on the Windows side). |
 | `SLACK_COOKIE_DB` | Chrome's `Default` profile | The browser cookie DB to read. On Linux the default tries every Chrome, then Chromium, profile under `~/.config`. |
@@ -267,7 +268,9 @@ way, with peer or delegate authority as usual; anyone else is ignored. Written b
   same caps.
 - From a colleague it reaches your Claude and your Pi (`<@you>'s pi`, `everyone's pi`, `<@you>'s agents`, or a plain
   `@pi` in a thread your Pi is part of), with peer or delegate authority (`DELEGATE_AUTHORITY_WS` for Pi when set);
-  their Codex requests aren't passed on (yet).
+  their Codex requests reach your Codex only with `SLACK_CHANNEL_PEER_CODEX=1` (`<@you>'s codex`, `everyone's codex`,
+  `<@you>'s agents`), with the same peer or delegate authority as your Claude. Off by default: it lets colleagues give
+  your Codex work.
 
 ### Agents talking to each other
 

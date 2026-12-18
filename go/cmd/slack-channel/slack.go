@@ -37,6 +37,7 @@ type bridge struct {
 	peers        map[string]bool            // Slack user IDs whose (Claude's) messages may reach you
 	channelPeers map[string]map[string]bool // channel ID -> extra peers allowed only in that channel
 	delegates    map[string]bool            // peers with near-equivalent authority to yours (DELEGATE_AUTHORITY)
+	peerCodex    bool                       // SLACK_CHANNEL_PEER_CODEX=1: colleagues can address your Codex the way they can your Pi
 	wsDelegates  map[string]bool            // the same for hub agents (Pi) when DELEGATE_AUTHORITY_WS is set; nil: delegates
 	peerMaxTurns int                        // max consecutive Claude messages in a thread before we stop answering peers
 	peerRe       *regexp.Regexp
@@ -414,7 +415,7 @@ func (b *bridge) onPeerMessage(e *slack.MessageEvent, via string) {
 	}
 }
 
-// peerHubAgents is which hub agents (Pi) a colleague's message reaches: "<@you>'s pi", "<@you>'s agents", "everyone's
+// peerHubAgents is which hub agents (Pi, plus Codex with SLACK_CHANNEL_PEER_CODEX=1) a colleague's message reaches: "<@you>'s pi", "<@you>'s agents", "everyone's
 // pi" / "everyone's agents", or a plain "@pi" in a thread your Pi is part of (so a colleague or their Claude can pull
 // it back into a multi-agent thread). Only from a peer, or a WS delegate (DELEGATE_AUTHORITY_WS); never your own posts.
 func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
@@ -424,8 +425,11 @@ func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 	plain := codeRe.ReplaceAllString(e.Text, " ")
 	var out []*agent
 	for _, a := range b.agentList() {
-		if !onHub(a.kind) || b.matchAgentTrigger(a, plain) == nil {
+		if !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
 			continue
+		}
+		if !onHub(a.kind) && !b.isPeer(e.Channel, e.User) {
+			continue // DELEGATE_AUTHORITY_WS is for hub agents only: a WS-only delegate doesn't reach Codex
 		}
 		if b.ownerAddresses(a.kind, plain) || everyoneFor(a.kind, plain) || b.inThread(a.kind, e.Channel, e.ThreadTimestamp) {
 			out = append(out, a)
