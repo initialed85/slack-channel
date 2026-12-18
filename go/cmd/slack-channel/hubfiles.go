@@ -28,7 +28,7 @@ type hubFile struct {
 }
 
 // onHub says whether an agent kind is reached through the hub (and so can't open files on this machine).
-func onHub(kind string) bool { return kind == "pi" }
+func onHub(kind string) bool { return kind == "pi" || kind == "augpi" }
 
 var fileIDRe = regexp.MustCompile(`^F[A-Z0-9]{6,20}$`)
 

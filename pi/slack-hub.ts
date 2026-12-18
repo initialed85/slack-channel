@@ -5,7 +5,7 @@
  * The bridge runs a hub (slack-channel's hub.go) and this extension dials out to it, so Pi can run on another node
  * than the bridge (Ed's home machines, with the bridge on his work laptop). Wire protocol, JSON over one websocket:
  *
- *   -> {type:"register", kind:"pi", name:<session name>, token}     <- {type:"registered"} or {type:"error"}
+ *   -> {type:"register", kind:"pi" (PI_SLACK_HUB_KIND), name:<session name>, token}     <- {type:"registered"} or {type:"error"}
  *   <- {type:"request", id, text, meta, files?}                      a Slack request: injected as a message
  *   -> {type:"call", id, tool, args}                                 <- {type:"result", id, text, error?, file?}
  *
@@ -167,6 +167,8 @@ export interface SlackHubOptions {
   url?: string;
   token?: string;
   session?: string;
+  /** The agent kind to register as (PI_SLACK_HUB_KIND, default "pi"; "augpi" for a second, owner-only Pi). */
+  kind?: string;
   /** Where attachments are saved (default FILES_DIR). */
   filesDir?: string;
   /** Injected in tests; defaults to the global WebSocket (Node 22). */
@@ -177,6 +179,7 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
   const url = options.url ?? process.env.PI_SLACK_HUB_URL ?? "";
   const token = options.token ?? process.env.PI_SLACK_HUB_TOKEN ?? "";
   const wanted = options.session ?? process.env.PI_SLACK_SESSION ?? "slack";
+  const kind = options.kind ?? process.env.PI_SLACK_HUB_KIND ?? "pi";
   const filesDir = options.filesDir ?? FILES_DIR;
   const WS = options.WebSocketImpl ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
   const enabled = Boolean(url && token && WS);
@@ -282,7 +285,7 @@ export function createSlackHub(pi: ExtensionAPI, options: SlackHubOptions = {}) 
     }
     ws = sock;
     sock.addEventListener("open", () => {
-      sock.send(JSON.stringify({ type: "register", kind: "pi", name, token }));
+      sock.send(JSON.stringify({ type: "register", kind, name, token }));
     });
     sock.addEventListener("message", (ev: MessageEvent) => {
       let m: HubMessage;

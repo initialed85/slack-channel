@@ -37,7 +37,14 @@ var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }
 	"claude": {"Claude", `(?i)(?:^|[\s(])@claude(?::([A-Za-z0-9._-]+))?\b`, "eyes", "thinking_face", "follow"},
 	"codex":  {"Codex", `(?i)(?:^|[\s(])@codex\b`, "brain", "face_with_monocle", "follow"},
 	"pi":     {"Pi", `(?i)(?:^|[\s(])@pi\b`, "pie", "face_with_diagonal_mouth", "follow"}, // on the hub (hub.go)
+	// a second Pi on someone else's machine (Ed's son's): on the hub, and owner-only (see ownerOnly)
+	"augpi": {"Augie's Pi", `(?i)(?:^|[\s(])@aug-pi\b`, "pie", "face_with_diagonal_mouth", "explicit"},
 }
+
+// ownerOnly is an agent only your own typed messages reach, by its explicit tag: no colleague, delegate, broadcast
+// ("everyone's …", "<@you>'s agents"), agent-to-agent or untagged thread follow-up route. For a Pi on a machine
+// that isn't yours (augpi is a 6-year-old's).
+func ownerOnly(kind string) bool { return kind == "augpi" }
 
 func loadAgents() ([]*agent, error) {
 	var out []*agent
@@ -78,6 +85,9 @@ func buildAgent(kind string) (*agent, error) {
 			return nil, fmt.Errorf("%sTRIGGER: %w", up, err)
 		}
 		mode := strings.ToLower(env(up+"FOLLOW_MODE", d.follow))
+		if ownerOnly(kind) {
+			mode = "explicit" // not configurable: an untagged follow-up never reaches it
+		}
 		if mode != "follow" && mode != "explicit" {
 			return nil, fmt.Errorf("%sFOLLOW_MODE=%q: want follow or explicit", up, mode)
 		}

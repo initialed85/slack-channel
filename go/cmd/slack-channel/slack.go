@@ -426,7 +426,7 @@ func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 	plain := codeRe.ReplaceAllString(e.Text, " ")
 	var out []*agent
 	for _, a := range b.agentList() {
-		if !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
+		if ownerOnly(a.kind) || !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
 			continue
 		}
 		if !onHub(a.kind) && !b.isPeer(e.Channel, e.User) {
@@ -1122,6 +1122,9 @@ func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 		return nil
 	}
 	text = codeRe.ReplaceAllString(text, " ")
+	if ownerOnly(a.kind) {
+		return a.trigger.FindStringSubmatch(text) // its literal tag only: no broadcast, possessive or resolved forms
+	}
 	if everyoneFor(a.kind, text) {
 		return []string{"everyone's " + a.kind} // no session suffix: its default target
 	}

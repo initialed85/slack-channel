@@ -219,11 +219,23 @@ by the rules in [@-mentions in agents' posts](#-mentions-in-agents-posts).
   after delivery, or as long as it's still part of the thread under `SLACK_FOLLOW_THREADS`), so a compromised node can't speak as you anywhere else. Browsers (any `Origin` header) are refused.
 - A request that arrives while Pi isn't connected waits in the inbox (up to 6 hours) and goes when it connects.
 
+### A second Pi on someone else's machine (`augpi`)
+
+`augpi` is a second hub agent for a Pi you don't own (e.g. your kid's), tagged `@aug-pi`. It is **owner-only**: only
+your own typed message with a literal `@aug-pi` reaches it. Nothing else does: not colleagues, delegates, broadcasts
+(`everyone's …`, `<@you>'s agents`), other agents' posts or untagged follow-ups in the thread. Your `@pi` never
+reaches it. On the hub it may only post, react, upload and read in threads it was sent (no history, search,
+channel, user or file).
+
+1. `SLACK_CHANNEL_AGENTS=…,augpi` and an `augpi=<token>` entry in `SLACK_CHANNEL_AGENT_TOKENS`.
+2. On that machine: the extension, with `PI_SLACK_HUB_KIND=augpi`, `PI_SLACK_SESSION=<its session name>`, and the
+   hub URL and token.
+
 ### Agent settings
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SLACK_CHANNEL_AGENTS` | `claude` | Which agents the bridge wakes: any of `claude`, `codex`, `pi`. |
+| `SLACK_CHANNEL_AGENTS` | `claude` | Which agents the bridge wakes: any of `claude`, `codex`, `pi`, `augpi`. |
 | `SLACK_CHANNEL_<AGENT>_TRIGGER` | `@claude[:session]` / `@codex` / `@pi` | What wakes it. |
 | `SLACK_CHANNEL_<AGENT>_PREFIX` | `:robot_face: *Claude:* ` etc. | How its posts are marked. |
 | `SLACK_CHANNEL_<AGENT>_ACK_REACTION` | `eyes` / `brain` / `pie` | Its "got it". |

@@ -233,7 +233,9 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request) {
 		case "call":
 			go func(m hubMsg) {
 				var res hubMsg
-				if m.Tool == "file" {
+				if m.Tool == "file" && ownerOnly(kind) {
+					res = hubMsg{Error: "file isn't available to " + kind}
+				} else if m.Tool == "file" {
 					res = h.fileResult(m.Args)
 				} else {
 					text, err := h.call(a, m.Tool, m.Args)
@@ -392,6 +394,19 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	writes := tool == "say" || tool == "upload"
 	if ch := hubArg(args, "channel"); writes && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
 		return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, hubArg(args, "thread_ts"), a.kind)
+	}
+	if ownerOnly(a.kind) {
+		// someone else's machine: it can post, react and read only in threads you sent it, nothing else of yours
+		switch tool {
+		case "say", "upload", "react":
+		case "read":
+			ch, err := b.resolveChannel(hubArg(args, "channel"))
+			if err != nil || !h.granted(a.kind, ch, hubArg(args, "ts")) {
+				return "", fmt.Errorf("read: only threads delivered to %s", a.kind)
+			}
+		default:
+			return "", fmt.Errorf("%s isn't available to %s", tool, a.kind)
+		}
 	}
 	var up hubUpload
 	if tool == "upload" {
