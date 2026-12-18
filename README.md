@@ -128,6 +128,7 @@ The CLI the daemon uses is also usable by hand:
 slack-channel say   <channel> <thread_ts>   # reply text on stdin (a leading ":robot_face: *Claude:*" is dropped, it's added for you); empty thread_ts posts top-level; prints "<channel> <ts>" of the new message
                                             # --dry-run prints what it would post (@-mentions resolved) and posts nothing
 slack-channel edit  <channel> <ts>          # replace a message you sent with the text on stdin (keeps the Claude marker)
+slack-channel edit --plain <channel> <ts>  # reword one of your own typed messages, no marker; refuses agent posts and others' messages; logged to plain-edits.log
 slack-channel delete <channel> <ts>         # delete a message you sent
 slack-channel react <channel> <ts> <emoji>
 slack-channel read  <channel> <ts> [limit]

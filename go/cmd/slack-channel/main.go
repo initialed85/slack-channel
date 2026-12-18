@@ -375,6 +375,15 @@ func runCLI(b *bridge, cmd string, args []string) error {
 			break
 		}
 	}
+	// --plain: edit rewrites one of your own human-typed messages without the agent marker (logged; see editPlain)
+	plain := false
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--plain" && cmd == "edit" {
+			plain = true
+			args = append(args[:i:i], args[i+1:]...)
+			break
+		}
+	}
 	// --dry-run: say prints what it would post (mentions resolved) and posts nothing
 	dryRun := false
 	for i := 0; i < len(args); i++ {
@@ -496,6 +505,12 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		resolved, err := b.resolveOutgoing(strings.TrimSpace(string(text)))
 		if err != nil {
 			return err
+		}
+		if plain {
+			if as != b.agent("claude") {
+				return fmt.Errorf("--plain posts no marker, so --as means nothing with it")
+			}
+			return b.editPlain(ch, ts, resolved)
 		}
 		return b.editAs(as, ch, ts, resolved)
 	case "delete":

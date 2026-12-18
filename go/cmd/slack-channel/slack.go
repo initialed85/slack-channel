@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -686,6 +687,45 @@ func (b *bridge) editAs(a *agent, channel, ts, text string) error {
 	}
 	text = b.defuseAs(a, stripReplyPrefix(text))
 	_, _, _, err := b.client().UpdateMessage(channel, ts, slack.MsgOptionText(a.prefix+text, false))
+	return err
+}
+
+// editPlain rewrites one of your own human-typed messages with no agent marker, for when you ask Claude to reword
+// something you wrote. It refuses anyone else's message and any agent post (so it can't turn a marked post into one
+// that looks human-typed), still breaks agent @-tags so the edit wakes nobody, and appends old and new text to
+// plain-edits.log in the state dir before it touches Slack.
+func (b *bridge) editPlain(channel, ts, text string) error {
+	m, err := b.message(channel, ts)
+	if err != nil {
+		return err
+	}
+	if m.User != b.selfID {
+		return fmt.Errorf("--plain only edits your own messages (%s/%s is %s's)", channel, ts, m.User)
+	}
+	if isAgentPost(m.Text) {
+		return fmt.Errorf("--plain won't edit an agent post: it would turn a marked post into one that looks typed by you")
+	}
+	text = b.defuse(stripReplyPrefix(text))
+	if err := b.auditPlainEdit(channel, ts, m.Text, text); err != nil {
+		return fmt.Errorf("audit log: %w (nothing edited)", err)
+	}
+	_, _, _, err = b.client().UpdateMessage(channel, ts, slack.MsgOptionText(text, false))
+	return err
+}
+
+func (b *bridge) auditPlainEdit(channel, ts, oldText, newText string) error {
+	f, err := os.OpenFile(filepath.Join(b.stateDir, "plain-edits.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line, err := json.Marshal(map[string]string{
+		"at": time.Now().Format(time.RFC3339), "channel": channel, "ts": ts, "old": oldText, "new": newText,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
 	return err
 }
 

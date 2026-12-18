@@ -1,0 +1,73 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/slack-go/slack"
+)
+
+// plainSlack serves one message per ts (by author and text) and records chat.update calls.
+func plainSlack(t *testing.T, msgs map[string][2]string, updates *[]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/conversations.history":
+			m, ok := msgs[r.Form.Get("latest")]
+			list := []any{}
+			if ok {
+				list = append(list, map[string]any{"type": "message", "ts": r.Form.Get("latest"), "user": m[0], "text": m[1]})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": list})
+		case "/chat.update":
+			*updates = append(*updates, r.Form.Get("text"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "channel": r.Form.Get("channel"), "ts": r.Form.Get("ts")})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestEditPlain(t *testing.T) {
+	var updates []string
+	srv := plainSlack(t, map[string][2]string{
+		"1.1": {"UME", "something I regret"},
+		"2.2": {"UDAN", "Dan's message"},
+		"3.3": {"UME", replyPrefix + "an agent post"},
+	}, &updates)
+	b := testBridge()
+	b.stateDir = t.TempDir()
+	b.api = slack.New("xoxc-test", slack.OptionAPIURL(srv.URL+"/"))
+
+	if err := b.editPlain("C1", "1.1", "Knock knock. @claude who's there?"); err != nil {
+		t.Fatal(err)
+	}
+	if len(updates) != 1 || isAgentPost(updates[0]) || strings.Contains(updates[0], " @claude") || !strings.HasPrefix(updates[0], "Knock knock.") {
+		t.Fatalf("want one unmarked, defused edit, got %q", updates)
+	}
+	if err := b.editPlain("C1", "2.2", "x"); err == nil {
+		t.Fatal("edited someone else's message")
+	}
+	if err := b.editPlain("C1", "3.3", "x"); err == nil {
+		t.Fatal("turned an agent post into a plain one")
+	}
+	if len(updates) != 1 {
+		t.Fatalf("refused edits still reached Slack: %q", updates)
+	}
+	log, err := os.ReadFile(filepath.Join(b.stateDir, "plain-edits.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(log))), &rec); err != nil || rec["old"] != "something I regret" || rec["ts"] != "1.1" {
+		t.Fatalf("audit log: %s (%v)", log, err)
+	}
+}
