@@ -64,7 +64,11 @@ fi
 mkdir -p "$STATE_DIR"
 
 if [ "$OS" = "Linux" ]; then
-  warn "On Linux the macOS Keychain cookie path does not apply — set SLACK_D_COOKIE in $ENV_FILE (your Slack 'd' / xoxd- cookie)."
+  if grep -qi microsoft /proc/version 2>/dev/null; then
+    warn "On WSL, Chrome on the Windows side can't be read — set SLACK_D_COOKIE in $ENV_FILE (your Slack 'd' / xoxd- cookie), unless you're logged in to Slack in Chrome inside WSL."
+  else
+    say "On Linux the Slack cookie is read from Chrome / Chromium (keyring must be unlocked); SLACK_D_COOKIE in $ENV_FILE overrides it."
+  fi
 fi
 
 # --- service -----------------------------------------------------------------------------------

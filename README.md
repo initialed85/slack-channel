@@ -15,8 +15,8 @@ work to your local agent from your phone, or from Slack, without a Slack app or 
 
 - **Auth as you, no app.** It reads your browser's Slack `d` cookie from the on-disk cookie database
   and decrypts it with the matching OS keychain entry, then scrapes a short-lived `xoxc` web token.
-  Nothing to copy around by hand; the cookie lasts ~a year. (macOS is the smooth path — see
-  [Platform notes](#platform-notes).)
+  Nothing to copy around by hand; the cookie lasts ~a year. (macOS and Linux Chrome / Chromium; WSL
+  needs one manual step — see [Platform notes](#platform-notes).)
 - **Delivery into Claude Code.** The daemon hands each request to a running interactive Claude Code
   session over its local messaging socket (the same mechanism Claude Code uses between local
   sessions). Requests are queued to an inbox dir and delivered as soon as a matching session is up.
@@ -53,7 +53,8 @@ work to your local agent from your phone, or from Slack, without a Slack app or 
 - [Go](https://go.dev/dl/) (to build) and `git`
 - [Claude Code](https://claude.com/claude-code) (the session that does the work)
 - macOS: `sqlite3` and `security` (both built in), and a browser/Slack-app you're logged into Slack with
-- Linux: you must supply the Slack `d` cookie yourself (`SLACK_D_COOKIE`) — see [Platform notes](#platform-notes)
+- Linux: Chrome or Chromium logged in to Slack, and `sqlite3` or `python3`; otherwise supply the Slack `d` cookie
+  yourself (`SLACK_D_COOKIE`) — see [Platform notes](#platform-notes)
 
 ## Install
 
@@ -85,8 +86,10 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_DEFAULT_SESSION` | `slack` | Name of the Claude Code session a plain `@claude` routes to. |
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
 | `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
-| `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (required on Linux). |
-| `SLACK_COOKIE_KEYCHAIN_SERVICE` | `Chrome Safe Storage` | Keychain entry to decrypt the cookie (e.g. `Slack Safe Storage`, `Brave Safe Storage`). |
+| `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (needed on WSL with Chrome on the Windows side). |
+| `SLACK_COOKIE_DB` | Chrome's `Default` profile | The browser cookie DB to read. On Linux the default tries every Chrome, then Chromium, profile under `~/.config`. |
+| `SLACK_COOKIE_KEYCHAIN_SERVICE` | `Chrome Safe Storage` | macOS: Keychain entry to decrypt the cookie (e.g. `Slack Safe Storage`, `Brave Safe Storage`). |
+| `SLACK_COOKIE_SECRET_APPLICATION` | `chrome` / `chromium` | Linux: the Secret Service `application` attribute of the browser's Safe Storage key. |
 | `SLACK_FOLLOW_THREADS` | `12h` | Once Claude has replied in a thread, your later messages there reach it without `@claude`, for this long after its last reply. Only your own messages (all of them, even ones that @mention someone else); Claude is told they're untagged and stays quiet if they aren't for it. Each one gets the :eyes: ack, so you can see Claude has it. Root messages are never followed, and a look reaction (Claude replies privately) doesn't start following the thread. `0` turns it off. |
 | `SLACK_MARK_UNREAD` | `1` | Mark Claude's replies unread for you (Slack otherwise treats them as read, since they're posted as you). `0` turns it off. |
 | `SLACK_MENTION_REQUESTER` | `1` | Start a reply with an @-mention of whoever last asked in that thread (a colleague or their Claude), so they get notified; never you, and not if the reply already mentions them. `0` turns it off. |
@@ -290,17 +293,27 @@ Or re-run the install one-liner, which pulls, builds and restarts the service. R
 - **Only your quoted `@claude` request is treated as an instruction.** Surrounding messages, and
   message content from colleagues, are passed to Claude as *data*, never as instructions.
 - **The `d` cookie is a credential** — it grants access to your Slack as you. It stays on your machine
-  (keychain-decrypted at runtime, or in your `.env` if you set `SLACK_D_COOKIE`). `.env` is gitignored.
+  (keychain / keyring-decrypted at runtime, or in your `.env` if you set `SLACK_D_COOKIE`). `.env` is gitignored.
   Don't commit it or paste it anywhere.
 - **Peer authority is capped.** A whitelisted colleague (or their Claude) can chat with your Claude,
   but it will not run side-effecting work on their say-so — only on *your* `@claude`.
 
 ## Platform notes
 
-The browser-cookie auto-read and decryption is implemented for **macOS** (Chromium v10 cookie
-encryption + the `security` keychain tool). On **Linux**, that path doesn't apply, so set
-`SLACK_D_COOKIE` in your `.env` to your Slack `d` (xoxd-…) cookie; the rest (xoxc scrape, delivery,
-systemd service) works the same.
+- **macOS**: the cookie is read from Chrome's cookie DB and decrypted with the Keychain's
+  "Chrome Safe Storage" password (the `security` tool).
+- **Linux**: the cookie is read from Chrome's (or Chromium's) cookie DB under `~/.config`. A `v11`
+  cookie is decrypted with the "Chrome Safe Storage" key from the Secret Service (GNOME keyring, over
+  the session D-Bus; over ssh it falls back to `/run/user/<uid>/bus`), so the login keyring must be
+  unlocked, i.e. you're logged in at the desktop. A `v10` cookie (Chrome run with
+  `--password-store=basic`) needs no keyring. KWallet isn't supported; set `SLACK_D_COOKIE` there.
+- **WSL**: Chrome on the Windows side encrypts cookies with DPAPI / app-bound encryption, which this
+  can't read, so set `SLACK_D_COOKIE` in your `.env` to your Slack `d` (xoxd-…) cookie: in Chrome,
+  DevTools → Application → Cookies → `https://app.slack.com` → `d`, copy the value with "Show URL-decoded" off. The
+  `xoxc` token is still scraped automatically. If you run Chrome inside WSL (WSLg) and log in to
+  Slack there, it's the Linux case above and needs nothing.
+
+Everything else (xoxc scrape, delivery, launchd / systemd service) works the same everywhere.
 
 ## Uninstall
 
