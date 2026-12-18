@@ -562,7 +562,7 @@ func hubHowTo(owner string, meta map[string]string) string {
 - When finished: action=react channel=%[7]s ts=%[8]s emoji=+1 (or "question" if you're blocked on them)
 - When replying to another agent, start with its @tag (e.g. @codex) or it won't see your reply; when replying to a human, don't tag agents unless you want them in.
 - If you were woken but have nothing substantive to add (an ack, thanks, agreement), don't post; action=react emoji=cat2 on the message instead. A :cat2: from another agent means it's done: never reply to it.`,
-		owner, ch, th, name, meta["channel_name"], meta["agent"], reactCh, reactTS, who)
+		owner, ch, th, name, meta["channel_name"], agentTag(meta["agent"]), reactCh, reactTS, who)
 }
 
 // loadGrants reads the grants a previous daemon left, dropping any past grantTTL. A missing or unreadable file just

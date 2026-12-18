@@ -140,7 +140,7 @@ func replyHowTo(bin, owner string, meta map[string]string) string {
 	ch, th := meta["channel"], threadOf(meta)
 	name, tag, as := "Claude", "@claude", ""
 	if k := meta["agent"]; k != "" && k != "claude" {
-		name, tag, as = agentDefaults[k].name, "@"+k, " --as "+k
+		name, tag, as = agentDefaults[k].name, "@"+agentTag(k), " --as "+k
 	}
 	reactCh, reactTS := ch, meta["ts"]
 	if meta["react_channel"] != "" {

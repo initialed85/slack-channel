@@ -118,3 +118,15 @@ func TestAugPiHardening(t *testing.T) {
 		t.Error("the look DM stays open to Ed's own Pi")
 	}
 }
+
+// Codex round 2: the reply instructions name the tag that actually reaches it.
+func TestAugPiHowToTag(t *testing.T) {
+	b, aug, _ := testAugPi(t)
+	out := hubHowTo("Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "augpi"})
+	if !strings.Contains(out, `"@aug-pi ..."`) {
+		t.Fatalf("want the @aug-pi tag in:\n%s", out)
+	}
+	if b.matchAgentTrigger(aug, "@aug-pi more please") == nil {
+		t.Error("the advertised tag should trigger it")
+	}
+}

@@ -46,6 +46,14 @@ var agentDefaults = map[string]struct{ name, trigger, ack, look, follow string }
 // that isn't yours (augpi is a 6-year-old's).
 func ownerOnly(kind string) bool { return kind == "augpi" }
 
+// agentTag is the tag that reaches an agent, without the "@": its kind, or "aug-pi" for augpi.
+func agentTag(kind string) string {
+	if kind == "augpi" {
+		return "aug-pi"
+	}
+	return kind
+}
+
 func lookFor(kind, look string) string {
 	if ownerOnly(kind) {
 		return ""
