@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +131,39 @@ func TestAugPiHowToTag(t *testing.T) {
 	}
 	if b.matchAgentTrigger(aug, "@aug-pi more please") == nil {
 		t.Error("the advertised tag should trigger it")
+	}
+}
+
+// Codex round 3: a top-level @aug-pi sees only its own message, by read or in the request, never channel history;
+// its instructions offer only what it may use.
+func TestAugPiNoChannelHistory(t *testing.T) {
+	b, aug, _ := testAugPi(t)
+	historyCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/conversations.history":
+			historyCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": []any{map[string]any{"type": "message", "ts": "4.4", "user": "UDAN", "text": "something private"}}})
+		case "/conversations.replies":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": []any{map[string]any{"type": "message", "ts": "5.5", "user": "UME", "text": "@aug-pi hi"}}})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	b.api = slack.New("xoxc-test", slack.OptionAPIURL(srv.URL+"/"))
+	b.slackUp.Store(true)
+	h := &hub{b: b, conns: map[string]*hubConn{}, grants: map[string]map[string]time.Time{}}
+	h.grant("augpi", "C0CHAN001", "5.5")
+	out, err := h.call(aug, "read", map[string]any{"channel": "C0CHAN001", "ts": "5.5"})
+	if err != nil || strings.Contains(out, "something private") || historyCalls != 0 {
+		t.Fatalf("read of a lone message must not fall back to history: %v, %d history calls, %q", err, historyCalls, out)
+	}
+	how := hubHowTo("Ed", map[string]string{"channel": "C1", "ts": "1.2", "agent": "augpi"})
+	for _, banned := range []string{"history", "search", "action=file"} {
+		if strings.Contains(how, banned) {
+			t.Errorf("augpi's instructions offer %q:\n%s", banned, how)
+		}
 	}
 }

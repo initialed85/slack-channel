@@ -345,7 +345,11 @@ func (b *bridge) dispatchFrom(from *agent, channel, ts, threadTS, request, targe
 	if onHub(a.kind) {
 		mode = filesRemote // its extension fetches what it needs through the hub
 	}
-	transcript, err := b.transcriptFor(channel, ts, threadTS, b.contextN, mode)
+	ctxThread := threadTS
+	if ownerOnly(a.kind) && ctxThread == "" {
+		ctxThread = ts // only the request itself, never the channel history around it
+	}
+	transcript, err := b.transcriptFor(channel, ts, ctxThread, b.contextN, mode)
 	if err != nil {
 		transcript = fmt.Sprintf("(failed to fetch context: %v)", err)
 	}
