@@ -175,6 +175,10 @@ func main() {
 		// replies @-mention whoever asked (never you), so a colleague gets notified
 		requesters:        newRequesterLog(stateDir),
 		mentionRequesters: env("SLACK_MENTION_REQUESTER", "1") != "0",
+		// who a plain @Name in an agent's post can resolve to: this JSON array, else Slack's users.list
+		directoryURL: env("USER_DIRECTORY_URL", ""),
+		directoryTTL: envDuration("USER_DIRECTORY_TTL", 5*time.Minute),
+		mentionsOff:  env("SLACK_RESOLVE_MENTIONS", "1") == "0",
 		// how long to gather reactions on one of Claude's messages before passing them on; 0 turns it off
 		reactionDelay: envDuration("SLACK_REACTIONS", time.Minute),
 		// your reaction that means "look into this and tell me privately"; the report goes to SLACK_LOOK_CHANNEL
@@ -369,6 +373,15 @@ func runCLI(b *bridge, cmd string, args []string) error {
 			break
 		}
 	}
+	// --dry-run: say prints what it would post (mentions resolved) and posts nothing
+	dryRun := false
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--dry-run" && cmd == "say" {
+			dryRun = true
+			args = append(args[:i:i], args[i+1:]...)
+			break
+		}
+	}
 	if len(args) < n {
 		return fmt.Errorf("%s needs %d args", cmd, n)
 	}
@@ -457,7 +470,15 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to say (text goes on stdin)")
 		}
-		posted, newTS, err := b.sayAs(as, ch, ts, b.mentionRequester(ch, ts, strings.TrimSpace(string(text))))
+		resolved, err := b.resolveOutgoing(strings.TrimSpace(string(text)))
+		if err != nil {
+			return err
+		}
+		if dryRun {
+			fmt.Println(as.prefix + b.defuseAs(as, stripReplyPrefix(b.mentionRequester(ch, ts, resolved))))
+			return nil
+		}
+		posted, newTS, err := b.sayAs(as, ch, ts, b.mentionRequester(ch, ts, resolved))
 		if err == nil {
 			fmt.Printf("%s %s\n", posted, newTS) // feed these to edit/delete
 		}
@@ -470,7 +491,11 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to edit to (new text goes on stdin; use delete to remove)")
 		}
-		return b.editAs(as, ch, ts, strings.TrimSpace(string(text)))
+		resolved, err := b.resolveOutgoing(strings.TrimSpace(string(text)))
+		if err != nil {
+			return err
+		}
+		return b.editAs(as, ch, ts, resolved)
 	case "delete":
 		return b.unsay(ch, ts)
 	case "claim":
@@ -485,7 +510,11 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		}
 		comment := ""
 		if len(args) > 3 {
-			comment = as.prefix + b.defuseAs(as, args[3])
+			resolved, err := b.resolveOutgoing(args[3])
+			if err != nil {
+				return err
+			}
+			comment = as.prefix + b.defuseAs(as, resolved)
 		}
 		_, err = b.client().UploadFile(slack.UploadFileParameters{
 			File: args[2], FileSize: int(st.Size()), Filename: filepath.Base(args[2]),
@@ -535,7 +564,11 @@ func runMCP(b *bridge, stateDir string) {
 					return "", err
 				}
 				th := strArg(a, "thread_ts")
-				return "sent", b.say(ch, th, b.mentionRequester(ch, th, strArg(a, "text")))
+				text, err := b.resolveOutgoing(strArg(a, "text"))
+				if err != nil {
+					return "", err
+				}
+				return "sent", b.say(ch, th, b.mentionRequester(ch, th, text))
 			},
 		},
 		{

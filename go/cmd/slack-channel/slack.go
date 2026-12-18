@@ -70,6 +70,11 @@ type bridge struct {
 	requesters        *requesterLog
 	mentionRequesters bool
 
+	// plain @Name in agents' posts becomes a real mention (mentions.go)
+	directoryURL string
+	directoryTTL time.Duration
+	mentionsOff  bool
+
 	// reactions on Claude's messages, batched (reactions.go)
 	reactions     reactionBatcher
 	reactionDelay time.Duration

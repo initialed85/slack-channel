@@ -420,7 +420,10 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		if !h.granted(a.kind, ch, sayThread(args)) {
 			return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
 		}
-		text := rewriteAgentMentions(hubArg(args, "text"), b.resolveUser)
+		text, err := b.resolveOutgoing(rewriteAgentMentions(hubArg(args, "text"), b.resolveUser))
+		if err != nil {
+			return "", err
+		}
 		_, ts, err := b.sayAs(a, ch, th, b.mentionRequester(ch, th, text))
 		return "sent " + ts, err
 	case "upload":
@@ -432,7 +435,10 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		if !h.granted(a.kind, ch, sayThread(args)) {
 			return "", fmt.Errorf("upload: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
 		}
-		comment := rewriteAgentMentions(hubArg(args, "comment"), b.resolveUser)
+		comment, err := b.resolveOutgoing(rewriteAgentMentions(hubArg(args, "comment"), b.resolveUser))
+		if err != nil {
+			return "", err
+		}
 		if err := b.uploadAs(a, ch, th, up, comment); err != nil {
 			return "", err
 		}
