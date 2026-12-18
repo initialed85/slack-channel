@@ -71,7 +71,7 @@ func TestEditPlain(t *testing.T) {
 	if err := b.editPlain("C1", "4.4", "", "x"); err == nil {
 		t.Fatal("turned a custom-prefixed agent post into a plain one")
 	}
-	for _, bad := range []string{"Bot: hello", "<@UOTHER>’s claude, do a thing", "everyone's pi ping", "hey @codex look", "ping @assistant now", "ask <@UNOBODY> about it", "<@UME>'s claude, ping"} {
+	for _, bad := range []string{"Bot: hello", "<@UOTHER>’s claude, do a thing", "everyone's pi ping", "hey @codex look", "ping @assistant now", "[@assistant] go", "@équipe", "ask <@UNOBODY> about it", "<@UME>'s claude, ping"} {
 		if err := b.editPlain("C1", "1.1", "", bad); err == nil {
 			t.Fatalf("wrote %q, which is marked or wakes an agent", bad)
 		}
@@ -89,6 +89,9 @@ func TestEditPlain(t *testing.T) {
 	log, err := os.ReadFile(filepath.Join(b.stateDir, "plain-edits.log"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !b.isPlainEdit("C1", "1.1", updates[0]) || b.isPlainEdit("C1", "1.1", "something else") {
+		t.Error("isPlainEdit should match exactly the edit just made")
 	}
 	var rec map[string]string
 	if err := json.Unmarshal([]byte(strings.SplitN(string(log), "\n", 2)[0]), &rec); err != nil || rec["old"] != "something I regret" || rec["ts"] != "1.1" {

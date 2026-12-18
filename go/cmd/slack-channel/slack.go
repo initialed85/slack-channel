@@ -718,7 +718,7 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 	if isAgentPost(text) || b.postedBy(text) != nil {
 		return fmt.Errorf("--plain won't write text that starts with an agent marker")
 	}
-	if anyAgentAddressRe.MatchString(text) || bareTagRe.MatchString(text) {
+	if anyAgentAddressRe.MatchString(text) || hasBareTag(text) {
 		return fmt.Errorf("--plain won't write an agent address (someone's bridge would act on it)")
 	}
 	// the wake checks below read <@U…> mentions by name, so a name we can't look up right now fails closed
@@ -743,8 +743,20 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 // "everyone's pi", or a bare "@codex" (this bridge's own tags are already defused with a zero-width space by then).
 var anyAgentAddressRe = regexp.MustCompile(`(?i)(?:(?:<@[A-Z0-9]+(?:\|[^>]*)?>|<!everyone(?:\|[^>]*)?>|\beveryone)\s*['\x{2019}]s\s+@?\x{200b}?|(?:^|[\s(])@)(?:claude|codex|pi|agents)\b`)
 
-// bareTagRe is any plain "@word" left after defusing: another bridge's agent can have any trigger, so fail closed.
-var bareTagRe = regexp.MustCompile(`(?:^|[\s(])@[A-Za-z0-9]`)
+// hasBareTag is any "@" left after defusing (which follows each of this bridge's tags with a zero-width space), outside
+// Slack's own <@U…> / <!…> mentions: another bridge's agent can have any trigger, so fail closed.
+func hasBareTag(text string) bool {
+	text = slackRefRe.ReplaceAllString(text, " ")
+	for i := strings.IndexByte(text, '@'); i >= 0; i = strings.IndexByte(text, '@') {
+		if !strings.HasPrefix(text[i+1:], "\u200b") {
+			return true
+		}
+		text = text[i+1:]
+	}
+	return false
+}
+
+var slackRefRe = regexp.MustCompile(`<[@!#][^>]*>`)
 
 var plainMentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 
@@ -764,6 +776,27 @@ func (b *bridge) reply(channel, threadTS, ts string) (slack.Message, error) {
 		}
 	}
 	return slack.Message{}, fmt.Errorf("message %s/%s not found in thread %s", channel, ts, threadTS)
+}
+
+// isPlainEdit says whether this edit is one edit --plain just made (it's in plain-edits.log, from the last few minutes),
+// so the daemon doesn't forward it to the agent that had the original.
+func (b *bridge) isPlainEdit(channel, ts, newText string) bool {
+	data, err := os.ReadFile(filepath.Join(b.stateDir, "plain-edits.log"))
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-50; i-- {
+		var rec map[string]string
+		if json.Unmarshal([]byte(lines[i]), &rec) != nil || rec["channel"] != channel || rec["ts"] != ts {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, rec["at"])
+		if err == nil && time.Since(at) < 10*time.Minute && strings.TrimSpace(rec["new"]) == strings.TrimSpace(newText) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *bridge) auditPlainEdit(channel, ts, oldText, newText string) error {
