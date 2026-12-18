@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestEditPlain(t *testing.T) {
 	}, &updates)
 	b := testBridge()
 	b.stateDir = t.TempDir()
-	b.agents = []*agent{{kind: "bot", name: "Bot", prefix: "Bot: "}}
+	b.agents = []*agent{{kind: "claude", name: "Claude", prefix: replyPrefix, trigger: b.trigger}, {kind: "bot", name: "Bot", prefix: "Bot: ", trigger: regexp.MustCompile(`(?i)@bot\b`)}}
 	b.api = slack.New("xoxc-test", slack.OptionAPIURL(srv.URL+"/"))
 
 	if err := b.editPlain("C1", "1.1", "Knock knock. @claude who's there?"); err != nil {
