@@ -420,9 +420,8 @@ func (b *bridge) onPeerMessage(e *slack.MessageEvent, via string) {
 	}
 }
 
-// peerHubAgents is which hub agents (Pi, plus Codex with SLACK_CHANNEL_PEER_CODEX=1) a colleague's message reaches: "<@you>'s pi", "<@you>'s agents", "everyone's
-// pi" / "everyone's agents", or a plain "@pi" in a thread your Pi is part of (so a colleague or their Claude can pull
-// it back into a multi-agent thread). Only from a peer, or a WS delegate (DELEGATE_AUTHORITY_WS); never your own posts.
+// peerHubAgents routes Pi requests using direct, broadcast or engaged-thread tags. Peer Codex delivery is
+// opt-in and requires an explicit "<@you>'s codex" from a peer.
 func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 	if e.User == "" || e.User == b.selfID || !(b.isPeer(e.Channel, e.User) || b.wsDelegates[e.User]) {
 		return nil
@@ -433,10 +432,13 @@ func (b *bridge) peerHubAgents(e *slack.MessageEvent) []*agent {
 		if ownerOnly(a.kind) || !(onHub(a.kind) || (a.kind == "codex" && b.peerCodex)) || b.matchAgentTrigger(a, plain) == nil {
 			continue
 		}
-		if !onHub(a.kind) && !b.isPeer(e.Channel, e.User) {
-			continue // DELEGATE_AUTHORITY_WS is for hub agents only: a WS-only delegate doesn't reach Codex
+		if a.kind == "codex" {
+			if b.isPeer(e.Channel, e.User) && b.ownerAddresses(a.kind, plain, false) {
+				out = append(out, a)
+			}
+			continue
 		}
-		if b.ownerAddresses(a.kind, plain) || everyoneFor(a.kind, plain) || b.inThread(a.kind, e.Channel, e.ThreadTimestamp) {
+		if b.ownerAddresses(a.kind, plain, true) || everyoneFor(a.kind, plain) || b.inThread(a.kind, e.Channel, e.ThreadTimestamp) {
 			out = append(out, a)
 		}
 	}
@@ -731,7 +733,7 @@ func (b *bridge) editPlain(channel, ts, threadTS, text string) error {
 		return fmt.Errorf("--plain won't write an agent address (someone's bridge would act on it)")
 	}
 	for _, a := range b.agentList() {
-		if b.matchAgentTrigger(a, text) != nil || b.ownerAddresses(a.kind, text) {
+		if b.matchAgentTrigger(a, text) != nil || b.ownerAddresses(a.kind, text, true) {
 			return fmt.Errorf("--plain won't write text that addresses %s (it would wake it)", a.name)
 		}
 	}
@@ -1098,13 +1100,13 @@ var everyoneRe = regexp.MustCompile(`(?i)(?:^|[\s(])(?:<!everyone(?:\|[^>]*)?>|@
 var possessiveRe = regexp.MustCompile(`(?i)<@([A-Z0-9]+)(?:\|[^>]*)?>\s*['\x{2019}]s\s+@?\x{200b}?([a-z]+)\b`)
 
 // ownerAddresses says whether text (code already stripped) addresses this bridge owner's agent of this kind:
-// "<@you>'s codex", or "<@you>'s agents" for every one.
-func (b *bridge) ownerAddresses(kind, text string) bool {
+// "<@you>'s codex", or "<@you>'s agents" when group addressing is accepted.
+func (b *bridge) ownerAddresses(kind, text string, includeGroup bool) bool {
 	if b.selfID == "" {
 		return false
 	}
 	for _, m := range possessiveRe.FindAllStringSubmatch(text, -1) {
-		if m[1] == b.selfID && (strings.EqualFold(m[2], kind) || strings.EqualFold(m[2], "agents")) {
+		if m[1] == b.selfID && (strings.EqualFold(m[2], kind) || (includeGroup && strings.EqualFold(m[2], "agents"))) {
 			return true
 		}
 	}
@@ -1132,7 +1134,7 @@ func (b *bridge) matchAgentTrigger(a *agent, text string) []string {
 	if everyoneFor(a.kind, text) {
 		return []string{"everyone's " + a.kind} // no session suffix: its default target
 	}
-	if b.ownerAddresses(a.kind, text) {
+	if b.ownerAddresses(a.kind, text, true) {
 		return []string{"<@owner>'s " + a.kind}
 	}
 	if m := a.trigger.FindStringSubmatch(text); m != nil {
