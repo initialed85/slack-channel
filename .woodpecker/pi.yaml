@@ -1,0 +1,28 @@
+# The pi extension's test suite (pi/slack-hub.test.ts), which the Go gate above does not touch.
+#
+# Why the extension's dependencies are installed rather than committed: package.json declares the pi
+# packages as peerDependencies with "*", which means "any pi", and there is no lockfile in this repo.
+# So there is nothing reproducible to `npm ci` against -- the lane installs pi itself and tests against
+# the newest release, which is what makes the "*" promise mean something. The cost is real and
+# intended: a breaking change upstream can turn this lane red with no commit here. That is the same
+# trade pi-team-room's lane makes, for the same reason.
+#
+# --no-save --no-package-lock keeps the install out of package.json and out of a generated lockfile, so
+# the lane cannot leave a diff behind and cannot start asserting a pin this repo never chose. Verified
+# in docker.io/library/node:22-alpine (v22.24.0): 10/10 pass, ~1s of test time, install ~50s.
+#
+# Node 22 is the floor, not a preference: `node --experimental-strip-types` (in package.json's test
+# script) needs >= 22.6, and the test imports "./slack-hub.ts" with its extension.
+steps:
+  - name: test
+    image: docker.io/library/node:22-alpine
+    commands:
+      - node --version
+      - npm --version
+      - npm install --no-save --no-package-lock --no-audit --no-fund @earendil-works/pi-coding-agent
+      - npm test
+
+when:
+  - event: push
+    branch: main
+  - event: pull_request

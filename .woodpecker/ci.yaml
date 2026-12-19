@@ -1,0 +1,28 @@
+# The Go gate: fmt, vet and the tests, on the go.mod line (1.25.3).
+#
+# The module lives in ./go, so every command runs from there -- `go test ./...` from the repository root
+# fails with "directory prefix . does not contain main module", which reads like a broken module rather
+# than a wrong cwd. gofmt is scoped to go/ for the same reason: the repository root also holds
+# pi/*.ts, and gofmt's complaint about a TypeScript file would be noise.
+#
+# golang:1.25 is go 1.25.14, which satisfies the 1.25.3 directive, so GOTOOLCHAIN stays local and the
+# lane does not reach the network for a toolchain. Verified in that exact image, not just locally:
+# gofmt clean, go vet clean, `go test -count=1 ./...` green (0.15s for the one package).
+#
+# -count=1 defeats the test cache, so a rerun of the same commit re-executes the tests instead of
+# replaying a green result from an earlier build.
+steps:
+  - name: test
+    image: docker.io/library/golang:1.25
+    commands:
+      - go version
+      - cd go
+      - gofmt -l .
+      - test -z "$(gofmt -l .)"
+      - go vet ./...
+      - go test -count=1 ./...
+
+when:
+  - event: push
+    branch: main
+  - event: pull_request
