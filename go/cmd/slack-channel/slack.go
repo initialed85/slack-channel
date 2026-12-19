@@ -64,6 +64,7 @@ type bridge struct {
 	// thread follow and unread marking (follow.go)
 	engaged           *engagedLog
 	agentHops         int
+	agentRootChannels map[string]bool
 	hops              *hopLog
 	followTTL         time.Duration
 	markRepliesUnread bool
@@ -264,6 +265,9 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 			thread = e.Timestamp
 		}
 		b.hops.human(e.Channel+"/"+thread, e.Text, b.agentHops) // a person spoke: agents may talk again (or "stop")
+		if e.User == b.selfID && b.agentRootChannels[e.Channel] {
+			b.hops.human(rootMentionKey(e.Channel), e.Text, rootMentionLimit)
+		}
 	}
 	if e.User != b.selfID {
 		b.onPeerMessage(e, via)

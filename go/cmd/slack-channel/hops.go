@@ -92,7 +92,9 @@ func (b *bridge) pauseNotice(channel, thread, ts string, turns int) {
 func (h *hopLog) take(key, post string, max int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.remember(key, post, time.Now())
+	if post != "" {
+		h.remember(key, post, time.Now())
+	}
 	if h.n[key] >= max {
 		return false
 	}

@@ -187,8 +187,14 @@ func main() {
 		lookChannel:  env("SLACK_LOOK_CHANNEL", ""),
 		lookThread:   env("SLACK_LOOK_THREAD", ""),
 		// an agent's post that @-tags another agent reaches it, up to this many in a row per thread; 0 turns it off
-		agentHops: envIntDef("SLACK_CHANNEL_AGENT_HOPS", 64),
-		hops:      newHopLog(),
+		agentHops:         envIntDef("SLACK_CHANNEL_AGENT_HOPS", 64),
+		agentRootChannels: map[string]bool{},
+		hops:              newHopLog(),
+	}
+	for _, id := range strings.Split(env("SLACK_CHANNEL_AGENT_ROOT_CHANNELS", ""), ",") {
+		if id = strings.TrimSpace(id); id != "" && convIDRe.MatchString(id) {
+			b.agentRootChannels[id] = true
+		}
 	}
 	b.seenLog.load(b)
 	if b.agents, err = loadAgents(); err != nil {
