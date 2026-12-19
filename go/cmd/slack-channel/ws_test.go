@@ -116,8 +116,8 @@ func TestPeerHubAgents(t *testing.T) {
 	b.peerCodex = true
 	for text, want := range map[string]string{
 		"<@UME>'s codex, review this?": "codex",
-		"everyone's codex: thoughts?":  "codex",
-		"<@UME>'s agents roll call":    "codex,pi",
+		"everyone's codex: thoughts?":  "",
+		"<@UME>'s agents roll call":    "pi",
 		"<@UME>'s pi hi":               "pi",
 	} {
 		if got := kinds(msg("UDAN", "1.1", text)); got != want {
@@ -126,6 +126,16 @@ func TestPeerHubAgents(t *testing.T) {
 	}
 	if got := kinds(msg("UAARON", "1.1", "<@UME>'s agents please")); got != "pi" {
 		t.Errorf("a WS-only delegate reaches Pi, not Codex, got %q", got)
+	}
+	b.engaged.touch(engagedKey("codex", "C1", "1.1"))
+	for text, want := range map[string]string{
+		"@codex hi":            "",
+		"<@UAARON>'s codex hi": "",
+		"<@UME>’s codex hi":    "codex",
+	} {
+		if got := kinds(msg("UDAN", "1.1", text)); got != want {
+			t.Errorf("engaged thread, %q: got %q, want %q", text, got, want)
+		}
 	}
 	b.peerCodex = false
 	b.engaged.touch(engagedKey("pi", "C1", "1.1"))
