@@ -42,7 +42,7 @@ func sessionsDir() string {
 	return filepath.Join(home, ".claude", "sessions")
 }
 
-// liveSessions lists interactive sessions whose process is still alive, most recently active first.
+// liveSessions lists interactive and background (claude --bg) sessions whose process is still alive, most recently active first.
 func liveSessions() []sessionRecord {
 	paths, _ := filepath.Glob(filepath.Join(sessionsDir(), "*.json"))
 	var out []sessionRecord
@@ -52,7 +52,7 @@ func liveSessions() []sessionRecord {
 			continue
 		}
 		var r sessionRecord
-		if json.Unmarshal(raw, &r) != nil || r.Socket == "" || r.PID == 0 || r.Kind != "interactive" {
+		if json.Unmarshal(raw, &r) != nil || r.Socket == "" || r.PID == 0 || (r.Kind != "interactive" && r.Kind != "bg") {
 			continue
 		}
 		if syscall.Kill(r.PID, 0) != nil {
