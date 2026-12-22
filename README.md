@@ -87,6 +87,7 @@ every option is documented there. The ones you're most likely to touch:
 | `SLACK_PEER_USERS` | *(empty)* | Comma-separated Slack user IDs allowed to wake your Claude via `@<you>'s claude`. |
 | `DELEGATE_AUTHORITY` | *(empty)* | Comma-separated Slack user IDs whose `@<you>'s claude` requests carry near-equivalent authority to yours (opt-in; each is also a peer). Secrets, deletions, production data, customer-facing work, money, accounts, permissions and config changes still need you. |
 | `SLACK_CHANNEL_PEER_CODEX` | *(unset)* | `1` lets colleagues (and their Claudes) address your Codex with `<@you>'s codex`, with peer or delegate authority. |
+| `SLACK_CHANNEL_BANG` | *(unset)* | `1` turns on `@claude !cmd` (see [Running commands](#running-commands)). `SLACK_CHANNEL_BANG_TIMEOUT` (default `2m`) is how long a command may run. |
 | `DELEGATE_AUTHORITY_WS` | *(unset)* | The delegate list for hub (websocket) agents such as Pi, in place of `DELEGATE_AUTHORITY`. Unset, they use `DELEGATE_AUTHORITY`. Set (even empty), it replaces it for them only: anyone not on it gets peer rules there (if a peer), and Claude and Codex keep `DELEGATE_AUTHORITY`. Someone listed here but not a peer can still reach Pi (as a delegate), but not Claude. |
 | `SLACK_D_COOKIE` | *(unset)* | Supply the Slack cookie directly instead of reading the browser (needed on WSL with Chrome on the Windows side). |
 | `SLACK_COOKIE_DB` | Chrome's `Default` profile | The browser cookie DB to read. On Linux the default tries every Chrome, then Chromium, profile under `~/.config`. |
@@ -162,6 +163,23 @@ lock: a Claude that dies after claiming leaves its hand up, so take a stale :rai
 
 `<channel>` can also be a user id (`U…`): it means your DM with that person. Set `SLACK_CHANNEL_SHOW_TS=1`
 to have `read`/`history` print each message's `ts`, ready for `edit`/`delete`.
+
+## Running commands
+
+With `SLACK_CHANNEL_BANG=1`, you can run a command on the bridge's machine from Slack, like `!cmd` in the Claude Code CLI:
+
+- `@claude !cmd` runs `cmd` and gives Claude the command and its output.
+- `@claude !!cmd` sends the output only to your DM with yourself. Claude gets the command and its exit code. Use it for
+  secrets. The bridge hides that DM post from every agent's `read`, `history` and `search`, but it stays in Slack until
+  you delete it, and the command itself is visible wherever you typed it.
+
+The tag has to come first, then a space, then the `!`. Commands run in your login shell, in the Claude session's folder,
+with no terminal to answer prompts. Curly quotes and long dashes are turned back into plain ones; put the command in
+backticks to have it run exactly as written.
+
+A command runs only if you typed it yourself in a Slack client, as a new message, while the bridge was connected.
+Colleagues, delegates, agents, edits and messages the bridge catches up on later never run anything; Claude is told, so
+it can tell you.
 
 ## Agents: Claude, Codex and Pi
 
@@ -350,6 +368,8 @@ Or re-run the install one-liner, which pulls, builds and restarts the service. R
 - **The `d` cookie is a credential** — it grants access to your Slack as you. It stays on your machine
   (keychain / keyring-decrypted at runtime, or in your `.env` if you set `SLACK_D_COOKIE`). `.env` is gitignored.
   Don't commit it or paste it anywhere.
+- **`SLACK_CHANNEL_BANG=1` lets your Slack account run commands on this machine.** Anyone who can type in Slack as you,
+  including software driving your browser, can then run anything you can. It's off by default.
 - **Peer authority is capped.** A whitelisted colleague (or their Claude) can chat with your Claude,
   but it will not run side-effecting work on their say-so — only on *your* `@claude`.
 

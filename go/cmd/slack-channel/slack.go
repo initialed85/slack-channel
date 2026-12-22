@@ -87,6 +87,10 @@ type bridge struct {
 	lookChannel  string
 	lookThread   string
 
+	// "@claude !cmd" runs cmd here (bang.go)
+	bang        bool
+	bangTimeout time.Duration
+
 	names sync.Map // user ID -> display name
 	seen  sync.Map // channel/ts we've already acted on
 
@@ -259,6 +263,9 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	if e.SubType != "" && e.SubType != "file_share" {
 		return
 	}
+	if isPrivateOutput(e.Text) {
+		return // for your eyes only, whatever tags the output holds
+	}
 	if b.hops != nil && via == "rtm" && !isAgentPost(e.Text) { // live only: a sweep replay must not reset the cap
 		thread := e.ThreadTimestamp
 		if thread == "" {
@@ -278,6 +285,9 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 		// agent reaches it, within the hop cap
 		b.onAgentPost(e, via)
 		return
+	}
+	if b.onBang(e, via) {
+		return // a command for the bridge to run, for Claude only (bang.go)
 	}
 	// every agent you tagged gets it; untagged, it goes to each agent following this thread
 	type hit struct {
@@ -957,7 +967,7 @@ func (b *bridge) renderFor(channel string, msgs []slack.Message, showThreads boo
 		if m.User == "" {
 			who = m.Username // bots
 		}
-		fmt.Fprintf(&sb, "\n[%s] %s: %s\n", when, who, b.resolveMentions(m.Text))
+		fmt.Fprintf(&sb, "\n[%s] %s: %s\n", when, who, b.resolveMentions(shownText(m.Text)))
 		if m.ReplyCount > 0 && showThreads {
 			fmt.Fprintf(&sb, "  (thread with %d replies; read it with slack_read_thread channel=%s ts=%s)\n", m.ReplyCount, channel, m.Timestamp)
 		}

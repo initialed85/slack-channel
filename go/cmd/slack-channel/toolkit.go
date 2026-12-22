@@ -839,7 +839,7 @@ func (b *bridge) search(o searchOpts) (string, error) {
 				where = m.Channel.ID
 			}
 			fmt.Fprintf(&sb, "\n%s\n[%s] %s %s ts=%s %s: %s\n", m.Permalink, slackTime(m.Timestamp).Local().Format("Mon 2 Jan 2006 15:04"),
-				where, m.Channel.ID, m.Timestamp, who, b.resolveMentions(m.Text))
+				where, m.Channel.ID, m.Timestamp, who, b.resolveMentions(shownText(m.Text)))
 			for _, f := range m.Files {
 				sb.WriteString(b.attachmentLine(f, o.files, "not downloaded; read the message with --files / files=true to get it"))
 			}

@@ -190,6 +190,9 @@ func main() {
 		agentHops:         envIntDef("SLACK_CHANNEL_AGENT_HOPS", 64),
 		agentRootChannels: map[string]bool{},
 		hops:              newHopLog(),
+		// opt-in: "@claude !cmd", typed by you, runs cmd on this machine
+		bang:        env("SLACK_CHANNEL_BANG", "") == "1",
+		bangTimeout: envDuration("SLACK_CHANNEL_BANG_TIMEOUT", 2*time.Minute),
 	}
 	for _, id := range strings.Split(env("SLACK_CHANNEL_AGENT_ROOT_CHANNELS", ""), ",") {
 		if id = strings.TrimSpace(id); id != "" && convIDRe.MatchString(id) {
@@ -450,7 +453,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		events, err := b.sweepCandidates(sweepWindow)
 		for _, e := range events {
 			_, done := b.seen.Load(e.Channel + "/" + e.Timestamp)
-			fmt.Printf("%s\t%s/%s\tthread=%s\thandled=%v\t%.60q\n", slackTime(e.Timestamp).Local().Format("Mon 15:04"), e.Channel, e.Timestamp, e.ThreadTimestamp, done, e.Text)
+			fmt.Printf("%s\t%s/%s\tthread=%s\thandled=%v\t%.60q\n", slackTime(e.Timestamp).Local().Format("Mon 15:04"), e.Channel, e.Timestamp, e.ThreadTimestamp, done, shownText(e.Text))
 		}
 		return err
 	}
