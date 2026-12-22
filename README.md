@@ -243,6 +243,7 @@ channel, user or file).
 | `SLACK_CHANNEL_<AGENT>_FOLLOW_MODE` | `follow` | `follow`: once it has replied in a thread, your untagged messages there reach it. `explicit`: only `@` does. |
 | `SLACK_CHANNEL_<AGENT>_TARGET` | `slack` | Claude session / Codex thread name. |
 | `SLACK_CHANNEL_AGENT_HOPS` | `64` | Agent-to-agent turns in a row per thread (below). `0` turns agent-to-agent off. |
+| `SLACK_CHANNEL_AGENT_ROOT_CHANNELS` | empty | Comma-separated conversation IDs where a hub agent with an active thread grant may start a top-level post by leading with another configured agent's tag. Four starts per room until the owner speaks again. |
 | `SLACK_PEER_MAX_TURNS` | `64` | The same cap for your Claude answering a colleague's. |
 | `SLACK_CHANNEL_HUB_ADDR` | *(off)* | Where the hub listens. Loopback only unless the next is set. |
 | `SLACK_CHANNEL_HUB_ALLOW_REMOTE` | *(unset)* | `1` allows a non-loopback hub address. |

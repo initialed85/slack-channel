@@ -375,6 +375,43 @@ func sayThread(args map[string]any) string {
 	return topLevel
 }
 
+const rootMentionLimit = 4
+
+func rootMentionKey(channel string) string { return channel + "/agent-root-mentions" }
+
+// A managed agent can start a small number of explicitly tagged exchanges in
+// an owner-selected room where it has already received a thread.
+func (h *hub) rootMentionAllowed(a *agent, channel, text string) bool {
+	if h.b == nil || h.b.hops == nil || h.b.agentHops <= 0 || !h.b.agentRootChannels[channel] {
+		return false
+	}
+	lead := leadingTags(text)
+	other := false
+	for _, candidate := range h.b.agentList() {
+		if candidate.kind != a.kind && h.b.matchAgentTrigger(candidate, lead) != nil {
+			other = true
+			break
+		}
+	}
+	if !other {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key, at := range h.grants[a.kind] {
+		if strings.HasPrefix(key, channel+"/") && time.Since(at) <= grantTTL {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *hub) canWrite(a *agent, tool, ch string, args map[string]any) bool {
+	thread := sayThread(args)
+	return h.granted(a.kind, ch, thread) ||
+		(tool == "say" && thread == topLevel && h.rootMentionAllowed(a, ch, hubArg(args, "text")))
+}
+
 func hubArg(args map[string]any, k string) string {
 	switch v := args[k].(type) {
 	case string:
@@ -392,7 +429,7 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 	b := h.b
 	// say checks the grant first, so a thread never delivered to this agent is refused whatever else is going on
 	writes := tool == "say" || tool == "upload"
-	if ch := hubArg(args, "channel"); writes && convIDRe.MatchString(ch) && !h.granted(a.kind, ch, sayThread(args)) {
+	if ch := hubArg(args, "channel"); writes && convIDRe.MatchString(ch) && !h.canWrite(a, tool, ch, args) {
 		return "", fmt.Errorf("%s: %s/%s wasn't delivered to %s, so it can't post there", tool, ch, hubArg(args, "thread_ts"), a.kind)
 	}
 	if ownerOnly(a.kind) {
@@ -442,7 +479,12 @@ func (h *hub) call(a *agent, tool string, args map[string]any) (string, error) {
 		}
 		th := hubArg(args, "thread_ts")
 		if !h.granted(a.kind, ch, sayThread(args)) {
-			return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
+			if th != "" || !h.rootMentionAllowed(a, ch, hubArg(args, "text")) {
+				return "", fmt.Errorf("say: %s/%s wasn't delivered to %s, so it can't post there", ch, th, a.kind)
+			}
+			if !b.hops.take(rootMentionKey(ch), "", rootMentionLimit) {
+				return "", fmt.Errorf("say: agent root-post limit reached; wait for a message from the owner")
+			}
 		}
 		text, err := b.resolveOutgoing(hubArg(args, "text"))
 		if err != nil {
