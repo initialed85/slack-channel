@@ -258,7 +258,8 @@ channel, user or file).
 and `SLACK_DEFAULT_SESSION` still work.
 
 - **Thread follow is per agent:** tagging Codex into a thread doesn't make Claude follow it. An untagged message in
-  a thread goes to the agent last addressed there (last to reply or be tagged), not every follower. Every agent
+  a thread goes to the agent last addressed there (last to reply or be tagged), not every follower. Agents you
+  addressed yourself come before one that another agent tagged in. Every agent
   follows for the same `SLACK_FOLLOW_THREADS`, and Pi may keep posting in a thread it's part of for that long, past
   the hub's one-day delivery grant.
 - **Reactions** on an agent's post go to the agent that posted it; each agent's look reaction wakes only it.

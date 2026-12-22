@@ -159,6 +159,22 @@ func TestLastAddressedWins(t *testing.T) {
 	}
 }
 
+// Another agent tagging Codex into your thread with Claude must not redirect your untagged messages to Codex.
+func TestAgentTaggedInDoesNotTakeOver(t *testing.T) {
+	b := testAgents(t)
+	b.engaged.touch(ownerKey("claude", "C1", "1.1"))
+	b.engaged.touch(engagedKey("claude", "C1", "1.1"))
+	b.engaged.touch(engagedKey("codex", "C1", "1.1")) // Claude tagged it, and it replied last
+	if a := b.lastAddressed("C1", "1.1", "okay, done"); a == nil || a.kind != "claude" {
+		t.Fatalf("you were talking to claude: %+v", a)
+	}
+	b.engaged.touch(ownerKey("codex", "C1", "1.1")) // now you tag it yourself
+	b.engaged.touch(engagedKey("codex", "C1", "1.1"))
+	if a := b.lastAddressed("C1", "1.1", "and?"); a == nil || a.kind != "codex" {
+		t.Fatalf("you addressed codex last: %+v", a)
+	}
+}
+
 func TestEditGoesToEveryAgent(t *testing.T) {
 	b := testAgents(t)
 	b.rememberDelivered("C1", "1.2", "", "@claude @codex hi", editTarget("claude", "slack"))
