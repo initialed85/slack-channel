@@ -121,7 +121,7 @@ func (b *bridge) messageText(channel, ts string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	return m.Text, m.ThreadTimestamp, nil
+	return shownText(m.Text), m.ThreadTimestamp, nil
 }
 
 // message fetches one message, top-level or in a thread.

@@ -79,6 +79,9 @@ func (b *bridge) onEdit(channel, ts, threadTS, user, oldText, newText, editedTS,
 	if user == b.selfID && isAgentPost(newText) {
 		return // the bridge's own posts (Claude's replies, acks)
 	}
+	if isPrivateOutput(oldText) || isPrivateOutput(newText) {
+		return // private command output (bang.go)
+	}
 	if oldText == newText && oldText != "" {
 		return // not a change to the text
 	}

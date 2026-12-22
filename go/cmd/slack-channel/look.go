@@ -85,7 +85,7 @@ func (b *bridge) messageInfo(channel, ts string) (text, threadTS, author string,
 				if m.User != "" {
 					who = b.userName(m.User)
 				}
-				return true, m.Text, m.ThreadTimestamp, who
+				return true, shownText(m.Text), m.ThreadTimestamp, who
 			}
 		}
 		return false, "", "", ""
