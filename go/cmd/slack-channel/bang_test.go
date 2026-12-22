@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,9 +82,12 @@ func bangBridge(t *testing.T) (b *bridge, delivered chan string, posts func() []
 	return b, delivered, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), posted...) }
 }
 
+var bangEventN atomic.Int64
+
+// bangEvent is a message typed just now, with a timestamp of its own.
 func bangEvent(user, text string) *slack.MessageEvent {
 	return &slack.MessageEvent{Msg: slack.Msg{Channel: "C1", User: user, Text: text, ClientMsgID: "typed",
-		Timestamp: fmt.Sprintf("%d.%06d", time.Now().Unix(), time.Now().Nanosecond()/1000)}}
+		Timestamp: fmt.Sprintf("%d.%06d", time.Now().Unix(), bangEventN.Add(1))}}
 }
 
 func waitFor(t *testing.T, ch chan string) string {
