@@ -113,17 +113,28 @@ func (b *bridge) inThread(kind, channel, threadTS string) bool {
 	return !last.IsZero() && time.Since(last) < b.followTTL
 }
 
-// lastAddressed picks, among the agents that would follow this untagged message, the one most recently addressed
-// in the thread (it replied, or you tagged it); nil if none follows.
+// ownerKey records that you addressed an agent in a thread yourself: you tagged it, or an untagged message of yours
+// went to it.
+func ownerKey(kind, channel, threadTS string) string {
+	return "owner/" + engagedKey(kind, channel, threadTS)
+}
+
+// lastAddressed picks the agent that hears an untagged message of yours: among the agents following the thread, the
+// one that last replied or was tagged; nil if none follows. Agents you addressed there yourself come first, so one
+// that's only in the thread because another agent tagged it doesn't take over your conversation.
 func (b *bridge) lastAddressed(channel, threadTS, text string) *agent {
 	var best *agent
 	var bestAt time.Time
+	bestOwner := false
 	for _, a := range b.agentList() {
 		if !b.followUp(a, channel, threadTS, text) {
 			continue
 		}
-		if at := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS)); best == nil || at.After(bestAt) {
-			best, bestAt = a, at
+		owner := b.engaged.lastReply(ownerKey(a.kind, channel, threadTS))
+		byOwner := !owner.IsZero() && time.Since(owner) < b.followTTL
+		at := b.engaged.lastReply(engagedKey(a.kind, channel, threadTS))
+		if best == nil || (byOwner && !bestOwner) || (byOwner == bestOwner && at.After(bestAt)) {
+			best, bestAt, bestOwner = a, at, byOwner
 		}
 	}
 	return best

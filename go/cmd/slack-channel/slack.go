@@ -307,14 +307,18 @@ func (b *bridge) onMessage(e *slack.MessageEvent, via string) {
 	if len(hits) == 0 || !b.markSeen(e.Channel, e.Timestamp) {
 		return
 	}
-	if !followUp && b.followTTL > 0 {
-		// being tagged into a thread counts as being addressed there: it follows, and wins the next untagged message
+	if b.followTTL > 0 {
 		thread := e.ThreadTimestamp
 		if thread == "" {
 			thread = e.Timestamp
 		}
 		for _, h := range hits {
-			b.engaged.touch(engagedKey(h.a.kind, e.Channel, thread))
+			b.engaged.touch(ownerKey(h.a.kind, e.Channel, thread))
+			if !followUp {
+				// being tagged into a thread counts as being addressed there: it follows, and wins the next untagged
+				// message
+				b.engaged.touch(engagedKey(h.a.kind, e.Channel, thread))
+			}
 		}
 	}
 	for _, h := range hits { // every target, before any dispatch starts, so an edit right away reaches them all
